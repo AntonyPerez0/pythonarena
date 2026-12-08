@@ -11,7 +11,7 @@ import Results, { DiagnosticList, WrittenFiles } from "./Results";
 import { CodeView } from "./highlight";
 import SymbolBar from "./SymbolBar";
 import HintsPanel from "./HintsPanel";
-import { DownloadCard, EngineErrorCard, UnsupportedCard, useEngineAutoload, useEngineStatus } from "./Engine";
+import { DownloadCard, ENGINE_INTENT, EngineErrorCard, UnsupportedCard, useEngineAutoload, useEngineStatus } from "./Engine";
 import { engineSupported } from "../engine/client";
 import { PYGAME_IMPORT } from "../engine/pygame-import";
 import { splitFiles } from "../grader/files.js";
@@ -139,7 +139,7 @@ export default function Workbench({ ex, progress, onChange, onPass, report }: Pr
   const busyLabel = waiting ? (status.state === "loading" && status.stage !== "start" ? `Loading Python ${Math.round((status.loaded / Math.max(status.total, 1)) * 100)}%…` : "Starting Python…") : busy === "run" ? "Running…" : "Checking…";
 
   return (
-    <div className="workbench" ref={boxRef} data-checks={checks}>
+    <div className="workbench" ref={boxRef} data-checks={checks} {...ENGINE_INTENT}>
       {unsupported ? <UnsupportedCard /> : askFirst && <DownloadCard what="Checking your code" />}
       {status.state === "error" && !unsupported && <EngineErrorCard message={status.message} />}
       {isFill ? (

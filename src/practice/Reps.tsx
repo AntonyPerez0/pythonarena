@@ -14,7 +14,7 @@ import Results from "../components/Results";
 import Markdown, { InlineMd } from "../components/Markdown";
 import SymbolBar from "../components/SymbolBar";
 import ReportLink from "../components/ReportLink";
-import { DownloadCard, EngineErrorCard, UnsupportedCard, useEngineAutoload, useEngineStatus } from "../components/Engine";
+import { DownloadCard, ENGINE_INTENT, EngineErrorCard, UnsupportedCard, useEngineAutoload, useEngineStatus } from "../components/Engine";
 import { engineSupported } from "../engine/client";
 import { grade, type GradeResult } from "../grader/grade";
 import { fillTemplate } from "../grader/assemble.js";
@@ -51,7 +51,7 @@ export function Rep({ drill, onAnswer }: { drill: Drill; onAnswer: Answer }) {
   const box = useRef<HTMLDivElement>(null);
   const typed = drill.type === "predict" || drill.type === "fill" || drill.type === "boss";
   return (
-    <div className={"rep rep-" + drill.type} data-drill={drill.id} ref={box}>
+    <div className={"rep rep-" + drill.type} data-drill={drill.id} ref={box} {...(drill.type === "boss" ? ENGINE_INTENT : {})}>
       <div className="rep-head">
         <span className={"rep-type type-" + drill.type}>{TYPE_LABEL[drill.type]}</span>
         <span className="rep-topic">{topicTitle(drill.topic)}</span>

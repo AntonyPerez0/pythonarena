@@ -131,9 +131,15 @@ async function bothThemes(page, label) {
 }
 
 // Lesson helpers. The workbench counts finished checks (and runs) in data-checks.
+// Python starts downloading when the learner first uses the editor (src/components/Engine.tsx), not
+// when the page opens: press inside the part of the page that runs Python, then wait for it.
 async function lessonReady(page) {
-  await page.locator('.pill-ready').waitFor({ timeout: ENGINE_TIMEOUT });
-}
+  const started = page.locator('.pill-loading, .pill-ready').first();
+  // Pressed again until Python starts: the page may not be listening yet right after it opens.
+  for (let i = 0; i < 40 && !(await started.isVisible()); i++) {
+    await page.locator('[data-engine-intent]').first().dispatchEvent('pointerdown');
+    await page.waitForTimeout(250);
+  }
 async function check(page) {
   const wb = page.locator('.workbench');
   const before = Number(await wb.getAttribute('data-checks'));
@@ -2774,6 +2780,33 @@ await test('mobile data: nothing downloads until the learner agrees', async () =
   await ctx.close();
 });
 
+await test('a lesson, a project and the Playground download nothing of Python until the editor is used; then Python starts and a check works', async () => {
+  const { ctx, page, errors } = await newPage();
+  for (const path of [firstPath, ...(PROJECTS.length ? [`projects/${PROJECTS[0].id}/`] : []), 'playground/']) {
+    requests.length = 0;
+    await page.goto(BASE + path);
+    await page.locator('[data-engine-intent]').first().waitFor();
+    await page.waitForLoadState('load');
+    await page.waitForTimeout(2500);
+    expect(engineRequests().length === 0, `${path}: requested on load: ${engineRequests().join(', ')}`);
+    expect((await page.locator('.pill-ready, .pill-loading').count()) === 0, `${path}: Python started on load`);
+  }
+  // Focusing the editor starts the download.
+  await page.locator('.cm-content').first().focus();
+  await page.locator('.pill-loading, .pill-ready').first().waitFor({ timeout: 10_000 });
+  await page.locator('.pill-ready').waitFor({ timeout: ENGINE_TIMEOUT });
+  expect(engineRequests().length > 0, 'Python downloaded once the editor was used');
+  // And pressing Run first on a fresh page starts Python, waits for it, then runs the program.
+  const fresh = await newPage();
+  await fresh.page.goto(BASE + 'playground/');
+  await fresh.page.locator('[data-engine-intent]').first().waitFor();
+  const out = await check(fresh.page);
+  expect(out.includes('Hello, Ada!'), out);
+  expect(errors.length === 0 && fresh.errors.length === 0, [...errors, ...fresh.errors].join('\n'));
+  await fresh.ctx.close();
+  await ctx.close();
+});
+
 await test('a phone whose browser cannot tell the connection type is asked first too; pressing Run starts the download, as the question says', async () => {
   const { ctx, page, errors } = await phoneOn(undefined);
   requests.length = 0;
@@ -2810,6 +2843,7 @@ await test('after a failed download, Try again starts Python', async () => {
   let block = true;
   await ctx.route('**/engine/pyodide.asm.wasm*', (route) => (block ? route.abort() : route.continue()));
   await page.goto(BASE + 'playground/');
+  await page.locator('.cm-content').focus();
   await page.getByText("Python couldn't start").waitFor({ timeout: ENGINE_TIMEOUT });
   await axe(page, 'a failed download');
   block = false;
