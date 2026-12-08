@@ -4,7 +4,7 @@ import { Link2, Play, RotateCcw } from "lucide-react";
 import FilesEditor from "../components/FilesEditor";
 import SymbolBar from "../components/SymbolBar";
 import { DiagnosticList, WrittenFiles } from "../components/Results";
-import { DownloadCard, EngineErrorCard, UnsupportedCard, useEngineAutoload, useEngineStatus } from "../components/Engine";
+import { DownloadCard, ENGINE_INTENT, EngineErrorCard, UnsupportedCard, useEngineAutoload, useEngineStatus } from "../components/Engine";
 import { engineSupported } from "../engine/client";
 import { PYGAME_IMPORT } from "../engine/pygame-import";
 import { runOnly, type FreeRun } from "../grader/grade";
@@ -232,7 +232,7 @@ export default function Playground() {
           {shareError}
         </p>
       )}
-      <div className="workbench" ref={boxRef} data-checks={runs}>
+      <div className="workbench" ref={boxRef} data-checks={runs} {...ENGINE_INTENT}>
         {unsupported ? <UnsupportedCard /> : askFirst && <DownloadCard what="Running programs" now="write your program now" button="Run" />}
         {engine.state === "error" && !unsupported && <EngineErrorCard message={engine.message} />}
         <FilesEditor value={code} onChange={(v) => edit({ code: v })} onRun={run} diagnostics={result?.status === "syntax-error" ? result.diagnostics : undefined} minHeight="16rem" label="Python code editor" runAction="runs the program" canAddFiles />

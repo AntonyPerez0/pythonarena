@@ -17,7 +17,7 @@ export default function ProjectPage() {
   const { projectId = "" } = useParams();
   const summary = projectById.get(projectId);
   const { project, waited } = useProject(projectId);
-  useTitle(summary ? `${summary.title} · Projects` : "Project not found");
+  useTitle(summary ? summary.title : "Project not found", summary ? "Projects" : undefined);
   if (!summary || project === null) return <NotFound />;
   if (project === undefined || project === "error" || project === "gone") {
     return (
