@@ -19,7 +19,7 @@ export default function StepPage() {
   const summary = moduleById.get(moduleId);
   const stepSummary = summary?.steps.find((s) => s.slug === stepSlug);
   const { step, waited } = useStep(moduleId, stepSlug);
-  useTitle(summary && stepSummary ? `${stepSummary.title} · ${summary.title}` : "Step not found");
+  useTitle(summary && stepSummary ? stepSummary.title : "Step not found", summary && stepSummary ? summary.title : undefined);
   if (!summary || !stepSummary || step === null) return <NotFound />;
   if (step === undefined || step === "error" || step === "gone") {
     return (

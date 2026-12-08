@@ -140,6 +140,8 @@ async function lessonReady(page) {
     await page.locator('[data-engine-intent]').first().dispatchEvent('pointerdown');
     await page.waitForTimeout(250);
   }
+  await page.locator('.pill-ready').waitFor({ timeout: ENGINE_TIMEOUT });
+}
 async function check(page) {
   const wb = page.locator('.workbench');
   const before = Number(await wb.getAttribute('data-checks'));
@@ -249,14 +251,33 @@ await test('every page is pre-rendered with its own title, description, canonica
     expect(res.status === 200, `${path}: HTTP ${res.status}`);
     const html = await res.text();
     expect(html.includes(`<h1>${esc(h1)}</h1>`), `${path}: pre-rendered h1 "${h1}"`);
-    expect(/<title>[^<]*Python Arena[^<]*<\/title>/.test(html), `${path}: title`);
-    expect(/<meta name="description" content="[^"]{40,}"/.test(html), `${path}: description`);
+    // Titles and descriptions short enough for search results (scripts/prerender.mjs); a lesson's
+    // title may leave the site's name out to keep its module's.
+    const title = /<title>([^<]+)<\/title>/.exec(html)?.[1] ?? '';
+    expect(title.length <= 60 && (path.startsWith('learn/') && path.split('/').length > 2 || title.includes('Python Arena') || path === 'interview/'), `${path}: title "${title}"`);
+    expect(/<meta name="description" content="[^"]{40,155}"/.test(html), `${path}: description`);
+    // Link previews: a large picture, at an absolute address.
+    expect(html.includes('<meta property="og:image" content="https://') && html.includes('/og-image.png">') && html.includes('<meta name="twitter:card" content="summary_large_image">') && html.includes('<meta name="twitter:image" content="https://'), `${path}: og:image and twitter:image`);
+    expect(!/aggregateRating|"@type":"Review"/.test(html), `${path}: no ratings or reviews in the structured data`);
     expect(html.includes('<link rel="canonical" href="https://'), `${path}: canonical`);
     expect(html.includes('CC BY-NC-SA 4.0') && html.includes('not affiliated'), `${path}: credit and non-affiliation line`);
   }
   const lesson = await (await fetch(BASE + `learn/${FIRST_MODULE.id}/${FIRST_STEPS[0].slug}/`)).text();
   expect(lesson.includes(esc(firstPlan.mooc[0].title)) && lesson.includes(`${MOOC}${firstPlan.mooc[0].path}`), 'lesson page credits its MOOC sections');
   expect(lesson.includes('"@type":"LearningResource"') && lesson.includes('"programmingLanguage":"Python"'), 'structured data');
+  expect(/"isPartOf":\{"@type":"Course","@id":"[^"]+#course"/.test(lesson) && lesson.includes('"@type":"BreadcrumbList"'), 'a lesson is part of the course, with breadcrumbs');
+  const og = await fetch(BASE + 'og-image.png');
+  expect(og.status === 200 && og.headers.get('content-type')?.includes('image/png'), `og-image.png: HTTP ${og.status}`);
+  const hubs = { '': ['"@type":"Course"', '"@type":"WebSite"'], 'learn/': ['"@type":"Course"', '"@type":"CollectionPage"', '"@type":"BreadcrumbList"'], [`learn/${FIRST_MODULE.id}/`]: ['"@type":"CollectionPage"', '"@type":"ItemList"', '"@type":"BreadcrumbList"'], 'projects/': ['"@type":"CollectionPage"', '"@type":"BreadcrumbList"'], 'pro/': ['"@type":"CollectionPage"', '"@type":"BreadcrumbList"'], 'topics/': ['"@type":"CollectionPage"', '"@type":"BreadcrumbList"'] };
+  for (const [path, types] of Object.entries(hubs)) {
+    const html = await (await fetch(BASE + path)).text();
+    const lds = [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+    for (const ld of lds) JSON.parse(ld);
+    for (const t of types) expect(lds.some((ld) => ld.includes(t)), `${path}: structured data has ${t}`);
+  }
+  // Cloudflare's email obfuscation leaves the Pro Track's sample address as written.
+  const proGuide = await (await fetch(BASE + 'pro/')).text();
+  expect(proGuide.includes('user.email <!--email_off-->you@example.com<!--/email_off-->'), 'the sample address is between email_off comments');
   const missing = await fetch(BASE + 'learn/no-such-module/');
   expect(missing.status === 404 && (await missing.text()).includes('noindex'), '404 page, not indexed');
 });
@@ -269,6 +290,8 @@ await test('sitemap and robots', async () => {
   expect(!sitemap.includes('404'), 'no 404 page in the sitemap');
   expect(!sitemap.includes('/transfer/'), 'no transfer page in the sitemap');
   expect((await (await fetch(BASE + 'transfer/')).text()).includes('<meta name="robots" content="noindex">'), 'the transfer page is not indexed');
+  expect(!sitemap.includes('/settings/'), 'no settings page in the sitemap');
+  expect((await (await fetch(BASE + 'settings/')).text()).includes('<meta name="robots" content="noindex">'), 'the settings page is not indexed');
   const robots = await (await fetch(BASE + 'robots.txt')).text();
   expect(robots.includes('Sitemap:'), 'robots.txt points to the sitemap');
 });
@@ -310,7 +333,7 @@ await test('home page: the app starts, credits in the footer, no errors; the hom
     if (ALL_LIVE) expect(!/so far|added in batches|written yet|later updates/.test(html), `${path || 'home'}: pre-rendered text calls the course unfinished`);
   }
   const learnHtml = await (await fetch(BASE + 'learn/')).text();
-  const described = `${MOOC_PLAN.length} modules following the University of Helsinki's Python Programming MOOC, parts 1 to 14${EXTRAS.length ? `, plus ${EXTRAS.length} extra modules of Python Arena's own (${groupNames})` : ''}. ${ALL_LIVE ? 'All of them are online.' : MOOC_LIVE ? `The MOOC's ${MOOC_PLAN.length} are online${EXTRAS.some((m) => m.live) ? `, and ${EXTRAS.filter((m) => m.live).length} of the extra modules so far.` : '. The extra modules come in later updates.'}` : `${LIVE_COUNT} are online so far.`}`;
+  const described = `The course: ${plan.length} modules, ${MOOC_PLAN.length} following the University of Helsinki's Python MOOC, parts 1 to 14${EXTRAS.length ? `, and ${EXTRAS.length} extra modules of Python Arena's own` : ''}. ${ALL_LIVE ? 'All are online.' : `${LIVE_COUNT} are online so far.`}`;
   expect(learnHtml.includes(described), `the /learn description: ${learnHtml.match(/<meta name="description" content="[^"]*"/)?.[0]}`);
   if (!ALL_LIVE) expect((learnHtml.match(/\(not written yet\)/g) ?? []).length === plan.length - LIVE_COUNT, 'the pre-rendered course page marks the modules not written yet');
   expect(errors.length === 0, errors.join('\n'));
