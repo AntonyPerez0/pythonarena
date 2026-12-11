@@ -24,7 +24,7 @@ if "PYTHONHASHSEED" in os.environ and sys.flags.ignore_environment:
     sys.exit("pyworker.py: PYTHONHASHSEED is ignored under -E or -I; start the worker without them")
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "src", "engine"))
-import arena  # noqa: E402
+import arena  # src/engine is on sys.path only as of the line above
 
 # The worker's own stdout is the channel to the parent; the programs never see it.
 channel = sys.stdout
