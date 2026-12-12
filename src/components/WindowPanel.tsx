@@ -221,7 +221,6 @@ export default function WindowPanel({ files, assets, given, stdin = "", start, i
   useEffect(() => {
     if (autoStart) begin();
     // Only when the panel first appears.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   /** More frames: the program runs on from where it is. */

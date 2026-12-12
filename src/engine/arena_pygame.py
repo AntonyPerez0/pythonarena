@@ -39,8 +39,8 @@ import zlib
 
 # pygame prints a greeting when it's imported; the program's output shouldn't start with it.
 os.environ["PYGAME_HIDE_SUPPORT_PROMPT"] = "1"
-import pygame  # noqa: E402
-import pygame.sysfont  # noqa: E402
+import pygame
+import pygame.sysfont
 
 DEFAULT_SIZE = (640, 480)
 MAX_SIDE = 1600
@@ -975,7 +975,7 @@ def _install(win):
             if win.surface is not None and bound.get("surface") is win.surface:
                 try:
                     win.note(describe(bound))
-                except Exception:  # noqa: BLE001 - the text never stops a program that pygame accepted
+                except Exception:  # the text never stops a program that pygame accepted
                     win.note(f"{name} {_color(bound.get('color'))}")
             return r
 
@@ -1078,7 +1078,7 @@ def stop():
     _restore()
     try:
         pygame.font.quit()
-    except Exception:  # noqa: BLE001
+    except Exception:  # the font was never started, or it was already stopped
         pass
 
 

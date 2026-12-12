@@ -270,7 +270,7 @@ def _flush_files():
             try:
                 if not obj.closed:
                     obj.flush()
-            except BaseException:  # noqa: BLE001 - a file that can't be written is left as it is, as Python leaves it
+            except BaseException:  # a file that can't be written is left as it is, as Python leaves it
                 pass
 
 
@@ -295,7 +295,7 @@ def _repl(statements, namespace, out_chars, result):
             break
         except OutputLimit:
             break
-        except BaseException as e:  # noqa: BLE001
+        except BaseException as e:  # print it and go on to the next statement
             e.__traceback__ = _own_traceback(e.__traceback__, {"<stdin>"})
             # The traceback is made with room to spare, whatever recursion limit the statements set.
             limit = _get_limit()
@@ -534,7 +534,7 @@ def run(spec, sink, workdir):
                 # Python prints the message, or only the line break when it can't be made into text.
                 try:
                     message = str(code)
-                except BaseException:  # noqa: BLE001
+                except BaseException:  # turning the exit code into text can itself fail; Python then prints only a line break
                     message = ""
                 try:
                     errors.write(message + "\n")
@@ -546,7 +546,7 @@ def run(spec, sink, workdir):
         except closed:
             # The program kept drawing after its window was closed: it ends there, as if closed by hand.
             pass
-        except BaseException as e:  # noqa: BLE001 - every crash is reported like Python reports it
+        except BaseException as e:  # every crash is reported like Python reports it
             # The traceback is made with the harness's own limit: a program's may leave no room for it.
             _set_limit(1000 + depth)
             result["exit"] = 1
