@@ -9,6 +9,7 @@ import { engineSupported } from "../engine/client";
 import { PYGAME_IMPORT } from "../engine/pygame-import";
 import { runOnly, type FreeRun } from "../grader/grade";
 import { decodeShare, encodeShare } from "../lib/share";
+import { reportProgramUrl } from "../lib/site";
 import { useTitle } from "../lib/title";
 import { PLAYGROUND_KEY as KEY } from "../state/store";
 import { course } from "../content";
@@ -56,6 +57,9 @@ function announce(r: FreeRun): string {
 }
 
 const SHARED_NOTICE = "You opened a shared program. Python Arena didn't write or check it, so read it before you run it, and don't type passwords or personal details into it.";
+
+/** The address that opens the program packed into this # part. */
+const shareLink = (hash: string) => new URL(location.pathname, location.origin).href + hash;
 
 /** Write and run any Python program, with your own input; share it as a link. */
 export default function Playground() {
@@ -196,7 +200,7 @@ export default function Playground() {
       tell("This program and its input are too big for a link.");
       return;
     }
-    const url = new URL(location.pathname, location.origin).href + "#" + part;
+    const url = shareLink("#" + part);
     setLink(url);
     if (navigator.share && matchMedia("(pointer: coarse)").matches) {
       try {
@@ -239,6 +243,12 @@ export default function Playground() {
             <p>{SHARED_NOTICE}</p>
             <p className="small">
               Your own playground program is still saved; editing this one's code replaces it. <Link to="/terms/">Terms and privacy</Link>
+              {from && (
+                <>
+                  {" "}
+                  <span aria-hidden="true">·</span> <a href={reportProgramUrl(shareLink(from))}>Report this program</a>
+                </>
+              )}
             </p>
           </div>
           <button

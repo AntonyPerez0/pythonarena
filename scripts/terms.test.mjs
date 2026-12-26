@@ -4,6 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { externalProblem, htmlIds, htmlLinks } from "./check-links.mjs";
+import { CONTACT_EMAIL, CONTACT_URL, REPO_URL } from "../src/lib/site.ts";
 import { TERMS_UPDATED, termsHtml } from "../src/lib/terms.ts";
 
 const html = termsHtml("/");
@@ -13,15 +14,30 @@ test("the page has its date, its sections, and the ids that are linked to", () =
   assert.match(TERMS_UPDATED, /^\d{1,2} [A-Z][a-z]+ \d{4}$/);
   assert.ok(html.includes(`Last updated: ${TERMS_UPDATED}.`));
   for (const heading of ["Use it lawfully", "You are responsible for your code", "Programs other people share", "No warranty", "Limits of liability", "Report misuse", "Licenses", "Privacy", "Changes to these terms"]) assert.match(html, new RegExp(`<h2[^>]*>${heading}</h2>`));
-  assert.ok(htmlIds(html).has("rules") && htmlIds(html).has("privacy"));
+  for (const id of ["rules", "report", "privacy"]) assert.ok(htmlIds(html).has(id), id);
 });
 
-test("every link goes to an allowed host or a page of the site, under its base path; no email address", () => {
+test("every link goes to an allowed host or a page of the site, under its base path, or to the contact address, the only one on it", () => {
   for (const { href } of htmlLinks(termsHtml("/copy/"))) {
-    if (href.startsWith("https://")) assert.equal(externalProblem(href), null);
+    if (href.startsWith("mailto:")) assert.equal(href, CONTACT_URL);
+    else if (href.startsWith("https://")) assert.equal(externalProblem(href), null);
     else assert.match(href, /^\/copy\/(settings|record)\/$/);
   }
-  assert.doesNotMatch(html, /mailto:|[\w.]+@[\w.]+/);
+  assert.deepEqual([...new Set(html.match(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g))], [CONTACT_EMAIL]);
+});
+
+test("misuse and privacy questions go to the contact address, lesson mistakes and security problems to GitHub", () => {
+  const section = (id) => html.split(`<h2 id="${id}">`)[1].split("<h2")[0];
+  const link = `<a href="${CONTACT_URL}">${CONTACT_EMAIL}</a>`;
+  assert.ok(section("report").includes(`please email ${link}`));
+  assert.ok(section("report").includes(`href="${REPO_URL}/issues/new"`) && section("report").includes(`href="${REPO_URL}/security/advisories/new"`));
+  assert.ok(section("privacy").includes(`If you email ${link}`) && section("privacy").includes(`Questions about privacy: email ${link}.`));
+});
+
+test("the footer of the app and of the pre-rendered pages has the contact link, and the About page the address", () => {
+  assert.ok(source("scripts/prerender.mjs").includes('<li><a href="${CONTACT_URL}">Contact</a></li>'));
+  assert.ok(source("src/App.tsx").includes("<a href={CONTACT_URL}>Contact</a>"));
+  assert.ok(source("src/pages/About.tsx").includes("Contact: <a href={CONTACT_URL}>{CONTACT_EMAIL}</a>"));
 });
 
 test("the footer of the app and of the pre-rendered pages, the About page and the Playground's notice link to it", () => {

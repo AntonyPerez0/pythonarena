@@ -12,6 +12,7 @@ import { marked } from "marked";
 import { FILE_MARK, splitFiles } from "../src/grader/files.js";
 import { readOnlyBlockHtml } from "../src/components/code-blocks.ts";
 import { assetHtml, parseShot, windowShotHtml } from "../src/components/window-blocks.ts";
+import { CONTACT_EMAIL, CONTACT_URL } from "../src/lib/site.ts";
 import { RECORD_NOTICE } from "../src/lib/record.ts";
 import { TERMS_LEAD, TERMS_TITLE, termsHtml } from "../src/lib/terms.ts";
 import { PRO_GUIDE_HTML, PRO_HONEST, PRO_LEAD } from "../src/lib/pro-guide.ts";
@@ -555,7 +556,7 @@ page("/record", {
 page("/about", {
   title: `About and credits | ${NAME}`,
   description: "What Python Arena is, the University of Helsinki course it follows, how Python runs in the browser, and licenses.",
-  body: `<h1>About and credits</h1><p>Python Arena is a free, non-commercial site for learning Python, with real Python running in the browser. Its modules follow the order and topics of the <a href="${MOOC}">${MOOC_NAME}</a>, a free course by the University of Helsinki licensed under <a href="${LICENSE}">CC BY-NC-SA 4.0</a>. Python Arena is not affiliated with or endorsed by the University of Helsinki, MOOC.fi or the Python Software Foundation.</p>`,
+  body: `<h1>About and credits</h1><p>Python Arena is a free, non-commercial site for learning Python, with real Python running in the browser. Its modules follow the order and topics of the <a href="${MOOC}">${MOOC_NAME}</a>, a free course by the University of Helsinki licensed under <a href="${LICENSE}">CC BY-NC-SA 4.0</a>. Python Arena is not affiliated with or endorsed by the University of Helsinki, MOOC.fi or the Python Software Foundation.</p><p>Contact: <a href="${CONTACT_URL}">${CONTACT_EMAIL}</a></p>`,
 });
 page("/terms", {
   title: `${TERMS_TITLE} | ${NAME}`,
@@ -587,7 +588,7 @@ const ARENAS = [
 ];
 const arenaText = (name, sub) => `<span class="arena-text"><span class="arena-name">${name}</span><span class="arena-sub">${sub}</span></span>`;
 const ARENA_ROW = `<div class="arena-family"><h2>Arena sites</h2><p>Learn another language the same way, free.</p><ul class="arena-cards">${ARENAS.map(([id, name, language, url]) => `<li>${id === "python" ? `<div class="arena-item arena-here">${ARENA_MARKS[id]}${arenaText(name, "You're here")}</div>` : `<a class="arena-item" href="${url}">${ARENA_MARKS[id]}${arenaText(name, `Learn ${language} <span aria-hidden="true">·</span> ${new URL(url).host}`)}</a>`}</li>`).join("")}</ul></div>`;
-const FOOTER = `<footer class="footer"><div class="footer-inner"><div class="footer-grid"><div class="footer-brand">${BRAND}<p>Learn Python with the real Python, running in your browser. Free and non-commercial.</p></div><div class="footer-col"><h2>Learn</h2><ul><li><a href="${link("/learn")}">All modules</a></li><li><a href="${link("/learn/printing")}">Start with module 1</a></li><li><a href="${link("/projects")}">Projects</a></li><li><a href="${link("/pro")}">Pro Track</a></li><li><a href="${link("/topics")}">Topics A to Z</a></li><li><a href="${link("/playground")}">Playground</a></li></ul></div><div class="footer-col"><h2>Practice</h2><ul><li><a href="${link("/deathmatch")}">Deathmatch</a></li><li><a href="${link("/daily")}">Daily challenge</a></li><li><a href="${link("/interview")}">Interview prep</a></li><li><a href="${link("/placement")}">Placement quiz</a></li></ul></div><div class="footer-col"><h2>Site</h2><ul><li><a href="${link("/settings")}">Settings</a></li><li><a href="${link("/about")}">About and credits</a></li><li><a href="${link("/terms")}">${TERMS_TITLE}</a></li><li><a href="${REPO}">Source on GitHub</a></li><li><a href="${REPO}/issues/new">Report a problem</a></li></ul></div></div>${ARENA_ROW}<div class="footer-bottom"><p>The course's lessons follow the order and topics of the <a href="${MOOC}">Python Programming MOOC</a> by the University of Helsinki, licensed under <a href="${LICENSE}" rel="license">CC BY-NC-SA 4.0</a>. Python Arena's lessons are shared under the same license; the site's code is MIT licensed. Python Arena is not affiliated with or endorsed by the University of Helsinki, MOOC.fi or the Python Software Foundation. "Python" is a registered trademark of the Python Software Foundation.</p><p>Your progress stays in this browser. No account, no ads, no tracking.</p></div></div></footer>`;
+const FOOTER = `<footer class="footer"><div class="footer-inner"><div class="footer-grid"><div class="footer-brand">${BRAND}<p>Learn Python with the real Python, running in your browser. Free and non-commercial.</p></div><div class="footer-col"><h2>Learn</h2><ul><li><a href="${link("/learn")}">All modules</a></li><li><a href="${link("/learn/printing")}">Start with module 1</a></li><li><a href="${link("/projects")}">Projects</a></li><li><a href="${link("/pro")}">Pro Track</a></li><li><a href="${link("/topics")}">Topics A to Z</a></li><li><a href="${link("/playground")}">Playground</a></li></ul></div><div class="footer-col"><h2>Practice</h2><ul><li><a href="${link("/deathmatch")}">Deathmatch</a></li><li><a href="${link("/daily")}">Daily challenge</a></li><li><a href="${link("/interview")}">Interview prep</a></li><li><a href="${link("/placement")}">Placement quiz</a></li></ul></div><div class="footer-col"><h2>Site</h2><ul><li><a href="${link("/settings")}">Settings</a></li><li><a href="${link("/about")}">About and credits</a></li><li><a href="${link("/terms")}">${TERMS_TITLE}</a></li><li><a href="${REPO}">Source on GitHub</a></li><li><a href="${REPO}/issues/new">Report a problem</a></li><li><a href="${CONTACT_URL}">Contact</a></li></ul></div></div>${ARENA_ROW}<div class="footer-bottom"><p>The course's lessons follow the order and topics of the <a href="${MOOC}">Python Programming MOOC</a> by the University of Helsinki, licensed under <a href="${LICENSE}" rel="license">CC BY-NC-SA 4.0</a>. Python Arena's lessons are shared under the same license; the site's code is MIT licensed. Python Arena is not affiliated with or endorsed by the University of Helsinki, MOOC.fi or the Python Software Foundation. "Python" is a registered trademark of the Python Software Foundation.</p><p>Your progress stays in this browser. No account, no ads, no tracking.</p></div></div></footer>`;
 // The fonts are needed for the first paint: fetch them right away instead of after the CSS.
 const FONTS = fs
   .readdirSync(path.join(DIST, "assets"))
@@ -603,15 +604,12 @@ const OG_IMAGE_ALT = `${NAME}: learn Python by writing real Python, in your brow
  * Cloudflare's Email Address Obfuscation (on for the site's domain) rewrites anything that looks like an
  * email address in a page's text into a link to a script, so a code sample such as
  * `git config --global user.email you@example.com` showed "[email protected]" without JavaScript.
- * The site has no real addresses to hide: every one in the text (never in a tag) is kept as written
- * between the <!--email_off--> comments Cloudflare leaves alone.
+ * It does the same to mailto: links. The site has no addresses to hide (its own contact address is meant
+ * to be read): every mailto: link, whole, and every other address in the text (never in a tag) is kept as
+ * written between the <!--email_off--> comments Cloudflare leaves alone. check-links.mjs checks it.
  */
-const EMAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
-const emailOff = (html) =>
-  html
-    .split(/(<[^>]*>)/)
-    .map((part) => (part.startsWith("<") ? part : part.replace(EMAIL, "<!--email_off-->$&<!--/email_off-->")))
-    .join("");
+const MAILTO_TAG_OR_EMAIL = /<a\s[^>]*href="mailto:[^>]*>[\s\S]*?<\/a>|<[^>]*>|[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
+const emailOff = (html) => html.replace(MAILTO_TAG_OR_EMAIL, (m) => (m.startsWith("<") && !/^<a\s[^>]*href="mailto:/.test(m) ? m : `<!--email_off-->${m}<!--/email_off-->`));
 
 function render(p) {
   const url = canonical(p.route);
@@ -640,7 +638,7 @@ function render(p) {
     .replace(/<title>[\s\S]*?<\/title>/, `<title>${esc(p.title)}</title>`)
     .replace(/<meta name="description" content="[^"]*" \/>/, `<meta name="description" content="${esc(p.description)}" />`)
     .replace("<!--head-->", head)
-    .replace("<!--app-->", `${HEADER}<main class="main${p.route === "/" ? " main-full" : ""}" id="main">${emailOff(p.layout ? p.body : `<div class="prerendered${p.route === "/" ? " container" : " narrow"} md">${p.body}</div>`)}</main>${FOOTER}`);
+    .replace("<!--app-->", `${HEADER}<main class="main${p.route === "/" ? " main-full" : ""}" id="main">${emailOff(p.layout ? p.body : `<div class="prerendered${p.route === "/" ? " container" : " narrow"} md">${p.body}</div>`)}</main>${emailOff(FOOTER)}`);
 }
 
 // Search results cut longer titles and descriptions: every page's fit, and no two pages share a title.

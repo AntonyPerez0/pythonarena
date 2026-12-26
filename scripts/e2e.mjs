@@ -36,6 +36,7 @@ import { checkRules, parseTemplate } from '../src/grader/assemble.js';
 import { joinFiles, splitFiles } from '../src/grader/files.js';
 import { describeEvents } from '../src/components/window-blocks.ts';
 import { FRAME_HTML } from '../src/engine/frame.ts';
+import { CONTACT_EMAIL } from '../src/lib/site.ts';
 import { groupNextParts } from '../src/lib/group-end.ts';
 import { readZip, zipProject } from './pro-track/project.mjs';
 import { readProTrack } from './pro-track/site.mjs';
@@ -283,6 +284,7 @@ await test('every page is pre-rendered with its own title, description, canonica
   // Cloudflare's email obfuscation leaves the Pro Track's sample address as written.
   const proGuide = await (await fetch(BASE + 'pro/')).text();
   expect(proGuide.includes('user.email <!--email_off-->you@example.com<!--/email_off-->'), 'the sample address is between email_off comments');
+  expect(proGuide.includes(`<!--email_off--><a href="mailto:${CONTACT_EMAIL}">Contact</a><!--/email_off-->`), 'the footer has the contact link, between email_off comments');
   const missing = await fetch(BASE + 'learn/no-such-module/');
   expect(missing.status === 404 && (await missing.text()).includes('noindex'), '404 page, not indexed');
 });
@@ -1211,7 +1213,11 @@ await test('playground: run a program with input, share it, open the link elsewh
   const notice = other.page.locator('.shared-notice');
   const noticeText = "You opened a shared program. Python Arena didn't write or check it, so read it before you run it, and don't type passwords or personal details into it.";
   expect((await notice.innerText()).includes(noticeText) && (await notice.innerText()).includes('Your own playground program is still saved'), await notice.innerText());
-  expect((await notice.locator('a').getAttribute('href')) === `${BASE_PATH}terms/`, 'the notice links to the terms');
+  expect((await notice.locator('a', { hasText: 'Terms and privacy' }).getAttribute('href')) === `${BASE_PATH}terms/`, 'the notice links to the terms');
+  // Read, never clicked: an email to the contact address, with the link that was opened.
+  const report = new URL(await notice.locator('a', { hasText: 'Report this program' }).getAttribute('href'));
+  expect(report.protocol === 'mailto:' && report.pathname === CONTACT_EMAIL, report.href);
+  expect(report.searchParams.get('subject') === 'Report a shared program on Python Arena' && report.searchParams.get('body').endsWith(`The link:\r\n${link}`), `the report: ${report.href}`);
   await axe(other.page, 'a shared program');
   await noOverflow(other.page, 'a shared program at 390 px');
   await shot(other.page, 'playground-shared-phone');
