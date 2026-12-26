@@ -19,7 +19,7 @@ npm run dev        # checks the lessons, then serves http://localhost:5173/
 | `npm run build` | Checks the lessons, type-checks and builds `dist/` (pre-rendered pages, service worker, sitemap) |
 | `npm run content:pyodide` | Replays every lesson program in Pyodide on Node and compares with CPython (after `npm run content`), and times the big tests' model solutions there |
 | `npm run pro-track-check` | The Pro Track's projects with Python 3.14 and pytest: each starter fails its tests, and with its model solution every test passes |
-| `npm run check-links` | After a build: every internal link resolves, and every external link goes to a host on the list in [`scripts/check-links.mjs`](../scripts/check-links.mjs) |
+| `npm run check-links` | After a build: every internal link resolves, and every external link goes to a host on the list in [`scripts/check-links.mjs`](../scripts/check-links.mjs); every email address is kept from Cloudflare's rewriting |
 | `npm run test:unit` | Unit tests without a browser (`scripts/**/*.test.mjs`) |
 | `npm run test:e2e` | Browser tests of the built site in headless Chromium: pre-rendered pages, lessons, the engine, errors and crashes, endless loops, big tests, pygame windows, the mobile-data question, offline, moving progress, projects, the record, the Pro Track, other people's programs (hostile ones that try to reach the network or the saved data), topics, the interview prep page, and every page type at phone widths in both themes with axe (WCAG 2.2 AA). `-- --shots dir` saves screenshots |
 | `node scripts/build-content.mjs --dry --module-file 05-conditionals.yaml` | Checks one module (and its drills) without writing anything, for writing lessons |
@@ -40,7 +40,7 @@ A plain `npm run build` (no variables set) makes the site as CI does for the liv
 | `lighthouse` | Lighthouse scores against `lighthouserc.cjs` | pull requests, after `build` |
 | `deploy` | publishes exactly the `dist` the build job made | `main`, after all of the above |
 
-In the repository's **Settings > Pages**, set **Source** to **GitHub Actions** once. `CUSTOM_DOMAIN` in the workflow is the site's own domain, `pythonarena.org`: the build makes the site for `/`, with its canonical links, sitemap and `robots.txt` at that domain. Left empty, the site is published at `https://<owner>.github.io/<repo>/` instead.
+In the repository's **Settings > Pages**, set **Source** to **GitHub Actions** once. `CUSTOM_DOMAIN` in the workflow is the site's own domain, `pythonarena.org`: the build makes the site for `/`, with its canonical links, sitemap and `robots.txt` at that domain. Left empty, the site is published at `https://<owner>.github.io/<repo>/` instead. A copy published by someone else needs its own address in `CONTACT_EMAIL` ([`src/lib/site.ts`](../src/lib/site.ts)), which every page links to.
 
 <details>
 <summary><b>The domain, with Cloudflare DNS</b> (one-time setup)</summary>

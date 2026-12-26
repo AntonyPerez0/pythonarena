@@ -267,7 +267,7 @@ Python Arena is one of four sites that teach a language the same way, free.
 
 ## Feedback
 
-Found a mistake in a lesson, or a program that behaves differently than on your own Python? Every challenge on the site has a "Report a problem" link that opens an issue with your code filled in, or you can [open an issue](https://github.com/AntonyPerez0/pythonarena/issues/new) here.
+Found a mistake in a lesson, or a program that behaves differently than on your own Python? Every challenge on the site has a "Report a problem" link that opens an issue with your code filled in, or you can [open an issue](https://github.com/AntonyPerez0/pythonarena/issues/new) here. For abuse, copyright and private matters, email contact@pythonarena.org.
 
 ## License and credits
 
