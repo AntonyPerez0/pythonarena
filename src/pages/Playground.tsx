@@ -130,7 +130,7 @@ export default function Playground() {
         setFrom(hash);
         setLive(`${SHARED_NOTICE} Your own playground program is still saved.`);
       },
-      () => current && setShareError("This share link is damaged, so it couldn't be opened. Your own program is shown instead."),
+      () => current && setShareError("This share link is damaged or too big, so it couldn't be opened. Your own program is shown instead."),
     );
     return () => {
       current = false;
@@ -188,7 +188,15 @@ export default function Playground() {
   };
 
   const share = async () => {
-    const url = new URL(location.pathname, location.origin).href + "#" + (await encodeShare({ code, stdin }));
+    let part: string;
+    try {
+      part = await encodeShare({ code, stdin });
+    } catch {
+      setLink("");
+      tell("This program and its input are too big for a link.");
+      return;
+    }
+    const url = new URL(location.pathname, location.origin).href + "#" + part;
     setLink(url);
     if (navigator.share && matchMedia("(pointer: coarse)").matches) {
       try {
