@@ -56,6 +56,12 @@ test("the footer of the app and of the pre-rendered pages, the About page and th
   for (const file of ["src/App.tsx", "src/pages/About.tsx", "src/pages/Playground.tsx"]) assert.ok(source(file).includes('<Link to="/terms/">Terms and privacy</Link>'), file);
 });
 
+test("changes apply from the date at the top, and the page says which law applies", () => {
+  const changes = html.split("<h2>Changes to these terms</h2>")[1];
+  assert.ok(changes.includes('These terms can change. Changes apply from the "Last updated" date at the top, not to anything before it.'));
+  assert.ok(changes.includes("The laws of the State of California, United States, apply to these terms, except where consumer protection laws of the place you live must apply instead."));
+});
+
 test("the About page and content/README.md say which programs are adapted from the MOOC's", () => {
   for (const file of ["src/pages/About.tsx", "content/README.md"]) assert.ok(source(file).includes("Some short pygame programs in modules 54 to 58 are adapted from the MOOC's examples, with changes."), file);
 });
