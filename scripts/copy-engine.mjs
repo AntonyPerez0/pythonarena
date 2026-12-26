@@ -64,6 +64,8 @@ writeFileSync(join(out, "manifest.json"), JSON.stringify(manifest, null, 1));
 // The license texts are published with the files they cover (engine-licenses/, kept in this repository).
 mkdirSync(join(out, "licenses"), { recursive: true });
 for (const f of readdirSync(join(root, "engine-licenses"))) copyFileSync(join(root, "engine-licenses", f), join(out, "licenses", f));
+// And the credits that go with them (SDL, FreeType, libpng, libjpeg and the rest).
+copyFileSync(join(root, "THIRD_PARTY_NOTICES.md"), join(out, "licenses", "THIRD_PARTY_NOTICES.txt"));
 const total = FILES.reduce((a, f) => a + (manifest.gzip[f] ?? manifest.files[f]), 0);
 const extra = Object.values(manifest.packages).map((p) => `${p.file.split("-")[0]} ${((manifest.gzip[p.file] ?? manifest.files[p.file]) / 1e6).toFixed(1)} MB`);
 console.log(`copy-engine: Pyodide ${pkg.version} (Python ${lock.info.python}), ${FILES.length} files, ${(total / 1e6).toFixed(1)} MB to download, version ${manifest.version}${extra.length ? `; on demand: ${extra.join(", ")}` : ""}`);
