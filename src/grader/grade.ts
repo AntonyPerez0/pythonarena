@@ -315,11 +315,11 @@ export type FreeRun = {
 /** A file a free run created or changed: its text, or its bytes when it isn't text. */
 export type WrittenFile = { name: string; text?: string; bytes?: Uint8Array };
 
-/** Run with the learner's own input (and any files the program reads), no grading. */
-export async function runOnly(code: string, stdin: string, givenFiles?: Record<string, string>, options: { args?: string[] } = {}): Promise<FreeRun> {
+/** Run with the learner's own input (and any files the program reads), no grading. `shared` names a program someone else wrote (src/engine/client.ts). */
+export async function runOnly(code: string, stdin: string, givenFiles?: Record<string, string>, options: { args?: string[]; shared?: string | null } = {}): Promise<FreeRun> {
   const own = splitFiles(code) as SourceFile[];
   const base = { diagnostics: [] as FriendlyDiagnostic[], errorOutput: "", multiFile: own.length > 1 };
-  const [run] = await runPython(own, [{ stdin, ...(givenFiles ? { files: { ...givenFiles } } : {}), ...(options.args ? { args: options.args } : {}) }]);
+  const [run] = await runPython(own, [{ stdin, ...(givenFiles ? { files: { ...givenFiles } } : {}), ...(options.args ? { args: options.args } : {}) }], { shared: options.shared });
   if (run?.internalError) return { ...base, status: "internal-error", internalError: run.internalError };
   const syntax = run && run.exitCode !== 0 ? syntaxDiagnostic(parseError(run.stderr), own) : null;
   if (syntax) return { ...base, status: "syntax-error", diagnostics: [syntax], errorOutput: run!.stderr, run };

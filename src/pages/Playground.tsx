@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Link2, Play, RotateCcw } from "lucide-react";
 import FilesEditor from "../components/FilesEditor";
 import SymbolBar from "../components/SymbolBar";
@@ -55,13 +55,18 @@ function announce(r: FreeRun): string {
   return `The program stopped with a problem. The output${files} and an explanation are below.`;
 }
 
+const SHARED_NOTICE = "You opened a shared program. Python Arena didn't write or check it, so read it before you run it, and don't type passwords or personal details into it.";
+
 /** Write and run any Python program, with your own input; share it as a link. */
 export default function Playground() {
   useTitle("Playground");
   const [code, setCode] = useState(() => loadSaved().code);
   const [stdin, setStdin] = useState(() => loadSaved().stdin);
-  // Opened from a share link: the learner's own saved program stays untouched until they edit.
+  // Opened from a share link: the learner's own saved program stays untouched until they edit the code.
   const [shared, setShared] = useState(false);
+  // The link the program in the editor came from. It stays when the learner edits the program, which is
+  // still mostly someone else's: its runs keep a worker of their own until another program takes its place.
+  const [from, setFrom] = useState<string | null>(null);
   const [shareError, setShareError] = useState("");
   const [result, setResult] = useState<FreeRun | null>(null);
   const [busy, setBusy] = useState(false);
@@ -85,6 +90,7 @@ export default function Playground() {
   const pygame = PYGAME_IMPORT.test(code);
   const [windowRun, setWindowRun] = useState(0);
   const [windowCode, setWindowCode] = useState("");
+  const [windowFrom, setWindowFrom] = useState<string | null>(null);
   const windowFiles = useMemo(() => splitFiles(windowCode) as { path: string; text: string }[], [windowCode]);
 
   // Another program is put in the editor (a share link, Back to my program, Example): the last one's
@@ -102,6 +108,7 @@ export default function Playground() {
     setCode(s.code);
     setStdin(s.stdin);
     setShared(false);
+    setFrom(null);
   }, [clearRuns]);
 
   // A share link can arrive at any time: on load, pasted into this tab, or with Back and Forward.
@@ -120,7 +127,8 @@ export default function Playground() {
         setCode(p.code);
         setStdin(p.stdin);
         setShared(true);
-        setLive("You opened a shared program. Your own playground program is still saved.");
+        setFrom(hash);
+        setLive(`${SHARED_NOTICE} Your own playground program is still saved.`);
       },
       () => current && setShareError("This share link is damaged, so it couldn't be opened. Your own program is shown instead."),
     );
@@ -135,8 +143,10 @@ export default function Playground() {
     const s = { code, stdin, ...next };
     if (next.code !== undefined) setCode(next.code);
     if (next.stdin !== undefined) setStdin(next.stdin);
-    // Editing a shared program makes it this learner's own.
     if (shared) {
+      // Other input for a shared program: it is still that program, and the learner's own stays saved.
+      if (next.code === undefined) return;
+      // Editing its code makes it this learner's own.
       setShared(false);
       dropHash();
     }
@@ -147,6 +157,7 @@ export default function Playground() {
     if (PYGAME_IMPORT.test(code)) {
       setResult(null);
       setWindowCode(code);
+      setWindowFrom(from);
       setWindowRun((n) => n + 1);
       setLive("Running your program in its window.");
       return;
@@ -159,7 +170,7 @@ export default function Playground() {
     setLive("Running your program.");
     const g = generation.current;
     try {
-      const r = await runOnly(code, stdin);
+      const r = await runOnly(code, stdin, undefined, { shared: from });
       // Example, a share link or "Back to my program" while it ran: this result is the old program's.
       if (g !== generation.current) return;
       setResult(r);
@@ -169,7 +180,7 @@ export default function Playground() {
       busyRef.current = false;
       setBusy(false);
     }
-  }, [code, stdin]);
+  }, [code, stdin, from]);
 
   const tell = (msg: string) => {
     setStatus(msg);
@@ -209,9 +220,19 @@ export default function Playground() {
         </h1>
         <p className="muted">Write any Python program and run it with your own input. It runs on your device with real Python (CPython 3.14), and it's saved in this browser.</p>
       </div>
+      {shareError && (
+        <p className="banner banner-fail" role="alert">
+          {shareError}
+        </p>
+      )}
       {shared && (
-        <div className="banner banner-info">
-          <span>You opened a shared program. Your own playground program is still saved; editing this one replaces it.</span>
+        <div className="banner banner-info shared-notice">
+          <div>
+            <p>{SHARED_NOTICE}</p>
+            <p className="small">
+              Your own playground program is still saved; editing this one's code replaces it. <Link to="/terms/">Terms and privacy</Link>
+            </p>
+          </div>
           <button
             type="button"
             className="btn btn-sm"
@@ -226,11 +247,6 @@ export default function Playground() {
             Back to my program
           </button>
         </div>
-      )}
-      {shareError && (
-        <p className="banner banner-fail" role="alert">
-          {shareError}
-        </p>
       )}
       <div className="workbench" ref={boxRef} data-checks={runs} {...ENGINE_INTENT}>
         {unsupported ? <UnsupportedCard /> : askFirst && <DownloadCard what="Running programs" now="write your program now" button="Run" />}
@@ -266,6 +282,7 @@ export default function Playground() {
               if (!confirm("Replace your program with the example?")) return;
               clearRuns();
               edit({ code: EXAMPLE, stdin: "Ada\n" });
+              setFrom(null);
             }}
           >
             <RotateCcw className="icon" aria-hidden="true" /> Example
@@ -295,7 +312,7 @@ export default function Playground() {
         )}
         {windowRun > 0 && (
           <Suspense fallback={<p className="muted">Loading the window…</p>}>
-            <WindowPanel key={windowRun} files={windowFiles} assets={course.images} stdin={stdin} autoStart onRun={() => setRuns((n) => n + 1)} label="Your program's window" />
+            <WindowPanel key={windowRun} files={windowFiles} assets={course.images} stdin={stdin} autoStart onRun={() => setRuns((n) => n + 1)} label="Your program's window" shared={windowFrom} />
           </Suspense>
         )}
         {result && (

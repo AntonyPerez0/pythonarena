@@ -70,9 +70,11 @@ export type WindowPanelProps = {
   onRun?: (r: RunResult) => void;
   /** Names the window for screen readers. */
   label?: string;
+  /** The program came from someone else's link: a name for it (src/engine/client.ts), and the window says so. */
+  shared?: string | null;
 };
 
-export default function WindowPanel({ files, assets, given, stdin = "", start, interactive = true, autoStart = false, live = true, onRun, label = "The program's window" }: WindowPanelProps) {
+export default function WindowPanel({ files, assets, given, stdin = "", start, interactive = true, autoStart = false, live = true, onRun, label = "The program's window", shared = null }: WindowPanelProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const frames = useRef(new Map<number, Stored>());
   const [shown, setShown] = useState(0);
@@ -102,7 +104,8 @@ export default function WindowPanel({ files, assets, given, stdin = "", start, i
     const f = frames.current.get(i);
     const canvas = canvasRef.current;
     if (!f || !canvas) return;
-    const bitmap = await createImageBitmap(f.blob);
+    const bitmap = await createImageBitmap(f.blob).catch(() => null);
+    if (!bitmap) return;
     if (canvas.width !== bitmap.width || canvas.height !== bitmap.height) {
       canvas.width = bitmap.width;
       canvas.height = bitmap.height;
@@ -153,9 +156,10 @@ export default function WindowPanel({ files, assets, given, stdin = "", start, i
         const images = await assetFiles(assets);
         const [r] = await runPython(s.files, [{ stdin: s.stdin, files: { ...images, ...(given ?? {}) }, window: { frames: s.budget, events: [...s.events], png: "all", pngFrom: from } }], {
           timeLimitMs: 4_000 + s.budget * 12,
+          shared,
           onPackage: (p) => setPkg(p.done ? null : { loaded: p.loaded, total: p.total }),
           onFrame: (_, f: WindowFrame) => {
-            if (session.current.generation !== generation || f.index < from) return;
+            if (session.current.generation !== generation || f.index < from || f.index > s.budget) return;
             // A held frame (the program was waiting for events) shows the picture before it again.
             const blob = f.png ? new Blob([f.png as BlobPart], { type: "image/png" }) : f.same ? frames.current.get(f.index - 1)?.blob : undefined;
             if (!blob) return;
@@ -194,7 +198,7 @@ export default function WindowPanel({ files, assets, given, stdin = "", start, i
         if (next) runFrom(next.from);
       });
     },
-    [assets, given, onRun],
+    [assets, given, onRun, shared],
   );
 
   const begin = useCallback(() => {
@@ -321,6 +325,7 @@ export default function WindowPanel({ files, assets, given, stdin = "", start, i
 
   return (
     <div className="pg-panel" data-frames={have} data-shown={shown} data-runs-done={result ? 1 : 0}>
+      {shared && <p className="pg-shared">Drawn by a program someone shared with you, not by Python Arena. Don't type passwords or personal details.</p>}
       <figure className="pg-window" style={size ? ({ "--w": size[0], "--h": size[1] } as React.CSSProperties) : undefined}>
         <div className="pg-titlebar">
           <span className="pg-title">{frame?.title ?? result?.window?.title ?? "pygame window"}</span>
