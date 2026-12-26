@@ -34,6 +34,17 @@ test("misuse and privacy questions go to the contact address, lesson mistakes an
   assert.ok(section("privacy").includes(`If you email ${link}`) && section("privacy").includes(`Questions about privacy: email ${link}.`));
 });
 
+test("the privacy section says what emails are used for, how long they are kept, and what their senders can ask for", () => {
+  const privacy = html.split('<h2 id="privacy">')[1].split("<h2")[0];
+  for (const text of [
+    "What you send is used only to answer you and deal with your report.",
+    "The legal basis is the author's legitimate interest in running the site safely and answering people.",
+    "Emails are deleted within 12 months after the matter is closed, unless the law or an ongoing dispute requires keeping them longer.",
+    "You can ask to see or delete your emails at any time.",
+    "If you live in the EU, the EEA or the UK, you can also complain to your data protection authority.",
+  ]) assert.ok(privacy.includes(text), text);
+});
+
 test("the footer of the app and of the pre-rendered pages has the contact link, and the About page the address", () => {
   assert.ok(source("scripts/prerender.mjs").includes('<li><a href="${CONTACT_URL}">Contact</a></li>'));
   assert.ok(source("src/App.tsx").includes("<a href={CONTACT_URL}>Contact</a>"));
