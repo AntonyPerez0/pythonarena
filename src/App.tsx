@@ -9,6 +9,7 @@ import Learn from "./pages/Learn";
 import ModulePage from "./pages/ModulePage";
 import Settings from "./pages/Settings";
 import About from "./pages/About";
+import Terms from "./pages/Terms";
 import Transfer from "./pages/Transfer";
 import Record from "./pages/Record";
 import Projects from "./pages/Projects";
@@ -113,6 +114,9 @@ function Footer() {
               </li>
               <li>
                 <Link to="/about/">About and credits</Link>
+              </li>
+              <li>
+                <Link to="/terms/">Terms and privacy</Link>
               </li>
               <li>
                 <a href={REPO_URL} target="_blank" rel="noopener noreferrer">
@@ -256,6 +260,7 @@ export default function App() {
           <Route path="/placement" element={<placementPage.Route />} />
           <Route path="/settings" element={<Settings />} />
           <Route path="/about" element={<About />} />
+          <Route path="/terms" element={<Terms />} />
           <Route path="/transfer" element={<Transfer />} />
           <Route path="/record" element={<Record />} />
           <Route path="*" element={<NotFound />} />

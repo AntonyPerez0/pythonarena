@@ -57,6 +57,8 @@ export const ALLOWED_HOSTS = [
   // Licenses and credits.
   'creativecommons.org',
   'opensource.org',
+  // Cloudflare delivers the site; the terms and privacy page links to its privacy statement.
+  'www.cloudflare.com',
   'www.gnu.org',
   'www.mozilla.org',
 ];
