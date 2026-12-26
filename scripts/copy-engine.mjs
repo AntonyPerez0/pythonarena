@@ -1,7 +1,7 @@
 // Copies Pyodide (CPython compiled to WebAssembly, from the pinned npm package) into public/engine,
 // with gzip copies and one manifest, and the packages a program may import (engine-packages/, checked
-// against Pyodide's lock file), which the run worker downloads the first time a program imports one. The run worker downloads the files once (the .gz copies, unpacked
-// with DecompressionStream as they arrive), keeps them in Cache Storage and starts Python from there.
+// against Pyodide's lock file), downloaded the first time a program imports one. The page downloads the files once (the .gz copies, unpacked
+// with DecompressionStream as they arrive), checks them, keeps them in Cache Storage and gives them to the run worker (src/engine/files.ts).
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -25,11 +25,13 @@ const lock = JSON.parse(readFileSync(join(from, "pyodide-lock.json"), "utf8"));
 
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
-const manifest = { version: "", pyodide: pkg.version, python: lock.info.python, files: {}, gzip: {}, order: FILES, packages: {} };
+// sha256: the page checks every file against these before Python runs them (vite.config.ts puts the manifest in the built JavaScript).
+const manifest = { version: "", pyodide: pkg.version, python: lock.info.python, files: {}, gzip: {}, sha256: {}, order: FILES, packages: {} };
 const hash = createHash("sha256");
 for (const name of FILES) {
   const data = readFileSync(join(from, name));
-  hash.update(`${name}:${createHash("sha256").update(data).digest("hex")}\n`);
+  manifest.sha256[name] = createHash("sha256").update(data).digest("hex");
+  hash.update(`${name}:${manifest.sha256[name]}\n`);
   writeFileSync(join(out, name), data);
   manifest.files[name] = data.length;
   const gz = gzipSync(data, { level: 9 });
@@ -49,6 +51,7 @@ for (const [name, imports] of Object.entries(PACKAGES)) {
   hash.update(`${entry.file_name}:${sha}\n`);
   writeFileSync(join(out, entry.file_name), data);
   manifest.files[entry.file_name] = data.length;
+  manifest.sha256[entry.file_name] = sha;
   const gz = gzipSync(data, { level: 9 });
   if (gz.length < data.length * 0.9) {
     writeFileSync(join(out, entry.file_name + ".gz"), gz);

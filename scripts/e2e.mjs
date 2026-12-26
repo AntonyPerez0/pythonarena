@@ -10,7 +10,8 @@
 // links to it and the Deathmatch run it starts), the groups of extra modules on the course page, big
 // tests (once a lesson has one: its slow solution gets the note that it is too slow for a big input),
 // the links to the other Arena sites, pygame lessons
-// (once the course has them), and axe (WCAG 2.2 AA) on every page type in both themes and at phone
+// (once the course has them), other people's programs (hostile ones, from a share link, that try every way
+// out of the worker), and axe (WCAG 2.2 AA) on every page type in both themes and at phone
 // widths, with the phone pass at the end: every page type at 320, 360, 390 and 412 px in both themes
 // (axe, no sideways scrolling, tap targets of 24 px, a visible focus).
 //
@@ -22,7 +23,9 @@
 // E2E_SKIP=<regular expression> leaves out the tests whose names match. CI runs the phone pass (the tests
 // named "the phone pass: ...", which need nothing from the others) as a job of its own beside the rest
 // (.github/workflows/deploy.yml, the e2e job's two entries).
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
@@ -32,6 +35,7 @@ import { serve } from './serve.mjs';
 import { checkRules, parseTemplate } from '../src/grader/assemble.js';
 import { joinFiles, splitFiles } from '../src/grader/files.js';
 import { describeEvents } from '../src/components/window-blocks.ts';
+import { FRAME_HTML } from '../src/engine/frame.ts';
 import { groupNextParts } from '../src/lib/group-end.ts';
 import { readZip, zipProject } from './pro-track/project.mjs';
 import { readProTrack } from './pro-track/site.mjs';
@@ -239,6 +243,7 @@ const PRERENDERED = {
   'placement/': 'Placement quiz',
   'settings/': 'Settings',
   'about/': 'About and credits',
+  'terms/': 'Terms and privacy',
   'transfer/': 'Move your progress',
   'projects/': 'Projects',
   'pro/': 'Pro Track',
@@ -500,7 +505,7 @@ await test('a link focused before the app starts keeps the focus; a step that lo
 await test('the home and course pages fetch the lesson (and the lesson page) their Continue button opens', async () => {
   const steps = COURSE_INDEX.modules[0].steps;
   const { ctx, page, errors } = await newPage();
-  await ctx.addInitScript(([k, st]) => localStorage.getItem(k) || localStorage.setItem(k, JSON.stringify(st)), [KEY, { version: 1, steps: { [steps[0].id]: { done: true, challenges: {} } }, settings: {} }]);
+  await ctx.addInitScript(([k, st]) => self !== top || localStorage.getItem(k) || localStorage.setItem(k, JSON.stringify(st)), [KEY, { version: 1, steps: { [steps[0].id]: { done: true, challenges: {} } }, settings: {} }]);
   await page.addInitScript(() => {
     window.__sawLoading = false;
     // The lesson's own loading message, or the one shown while the lesson page's code loads.
@@ -1198,11 +1203,30 @@ await test('playground: run a program with input, share it, open the link elsewh
   await shot(page, 'playground-desktop');
   // Another browser opens the link: it sees the program and its input, and its own program is kept.
   const other = await newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
-  await other.ctx.addInitScript((k) => localStorage.setItem(k, '1'), MOBILE_KEY);
+  await other.ctx.addInitScript((k) => self === top && localStorage.setItem(k, '1'), MOBILE_KEY);
   await other.page.goto(link);
   await other.page.locator('.banner-info').waitFor();
   expect((await other.page.inputValue('#pg-stdin')) === 'na', 'input came with the link');
   expect((await editorText(other.page)).includes('word + word'), 'code came with the link');
+  const notice = other.page.locator('.shared-notice');
+  const noticeText = "You opened a shared program. Python Arena didn't write or check it, so read it before you run it, and don't type passwords or personal details into it.";
+  expect((await notice.innerText()).includes(noticeText) && (await notice.innerText()).includes('Your own playground program is still saved'), await notice.innerText());
+  expect((await notice.locator('a').getAttribute('href')) === `${BASE_PATH}terms/`, 'the notice links to the terms');
+  await axe(other.page, 'a shared program');
+  await noOverflow(other.page, 'a shared program at 390 px');
+  await shot(other.page, 'playground-shared-phone');
+  // Other input leaves it a shared program, and the learner's own program saved; changing its code makes it theirs.
+  await other.page.fill('#pg-stdin', 'ho');
+  await lessonReady(other.page);
+  expect((await check(other.page)).includes('Word? ho\nhoho'), 'the shared program ran with the new input');
+  expect((await notice.count()) === 1, 'the notice stays after a run with other input');
+  expect(!(await other.page.evaluate(() => localStorage.getItem('python-arena-playground') ?? '')).includes('word + word'), "the learner's own program wasn't replaced");
+  await setCode(other.page, 'print("mine now")\n');
+  await other.page.waitForFunction(() => !location.hash && !document.querySelector('.shared-notice'));
+  await other.page.evaluate(() => localStorage.removeItem('python-arena-playground'));
+  await other.page.goto(BASE + 'about/');
+  await other.page.goto(link);
+  await notice.waitFor();
   await other.page.click('text=Back to my program');
   expect((await editorText(other.page)).includes('What is your name?'), 'back to the example');
   expect((await other.page.evaluate(() => document.activeElement?.tagName)) === 'H1', 'focus moved to the heading, not lost');
@@ -1538,7 +1562,7 @@ async function answerRep(page, right = true) {
 }
 const practiceState = (extra = {}) => ({ version: 1, steps: {}, settings: { mobileData: true, ...extra.settings }, ...extra.state });
 /** Saved progress in a new browser, before the page starts (kept as the page changes it). */
-const startWith = (ctx, st) => ctx.addInitScript(([k, v]) => localStorage.getItem(k) || localStorage.setItem(k, v), [KEY, JSON.stringify(st)]);
+const startWith = (ctx, st) => ctx.addInitScript(([k, v]) => self !== top || localStorage.getItem(k) || localStorage.setItem(k, v), [KEY, JSON.stringify(st)]);
 
 await test('Deathmatch: with nothing finished, the lobby offers lesson 1, the placement quiz and interview prep', async () => {
   const { ctx, page, errors } = await newPage();
@@ -2200,7 +2224,7 @@ async function openMilestone(page, k) {
 
 await test('projects: the Learn and home pages link to them; the list says which module each comes after; a project opens one milestone at a time, each starting from the code that passed the one before with its new files; a shown solution opens the next, which offers the model solution; passing them all finishes the project, which travels in a transfer link; axe in both themes at 320 and 390 px', async () => {
   const { ctx, page, errors } = await phoneWith(progress(), { colorScheme: 'dark' });
-  await ctx.addInitScript((k) => localStorage.setItem(k, '1'), MOBILE_KEY);
+  await ctx.addInitScript((k) => self === top && localStorage.setItem(k, '1'), MOBILE_KEY);
   for (const path of ['', 'learn/']) {
     await page.goto(BASE + path);
     await page.locator('#main h1').first().waitFor();
@@ -2529,8 +2553,8 @@ async function phoneAndDesktopShots(page, name) {
     await shot(page, `${name}-390-${colorScheme}`);
   }
   const d = await newPage();
-  await d.ctx.addInitScript(([k, v]) => localStorage.setItem(k, v), [KEY, JSON.stringify(st)]);
-  await d.ctx.addInitScript((k) => localStorage.setItem(k, '1'), MOBILE_KEY);
+  await d.ctx.addInitScript(([k, v]) => self === top && localStorage.setItem(k, v), [KEY, JSON.stringify(st)]);
+  await d.ctx.addInitScript((k) => self === top && localStorage.setItem(k, '1'), MOBILE_KEY);
   for (const colorScheme of ['dark', 'light']) {
     await d.page.emulateMedia({ colorScheme });
     await d.page.goto(url);
@@ -2547,7 +2571,7 @@ for (const x of PROJECTS) {
     const ms = x.milestones;
     const n = ms.length;
     const { ctx, page, errors } = await phoneWith(progress());
-    await ctx.addInitScript((k) => localStorage.setItem(k, '1'), MOBILE_KEY);
+    await ctx.addInitScript((k) => self === top && localStorage.setItem(k, '1'), MOBILE_KEY);
     await page.goto(BASE + `projects/${x.id}/`);
     await page.locator('#main h1', { hasText: x.title }).waitFor();
     // The pre-rendered list has no states: wait for the app's.
@@ -2595,7 +2619,7 @@ await test('projects: one project passed milestone by milestone in order finishe
   const ms = p.milestones;
   const n = ms.length;
   const { ctx, page, errors } = await phoneWith(progress());
-  await ctx.addInitScript((k) => localStorage.setItem(k, '1'), MOBILE_KEY);
+  await ctx.addInitScript((k) => self === top && localStorage.setItem(k, '1'), MOBILE_KEY);
   await page.goto(BASE + 'projects/');
   await page.locator('.project-card', { hasText: p.title }).waitFor();
   await phoneAndDesktopShots(page, 'projects-index');
@@ -2641,7 +2665,7 @@ await test('projects: one project passed milestone by milestone in order finishe
   expect(errors.length === 0, errors.join('\n'));
   await ctx.close();
   const b = await phoneWith(null);
-  await b.ctx.addInitScript((k) => localStorage.setItem(k, '1'), MOBILE_KEY);
+  await b.ctx.addInitScript((k) => self === top && localStorage.setItem(k, '1'), MOBILE_KEY);
   await b.page.goto(link);
   await b.page.locator('.import-review').waitFor();
   expect((await b.page.locator('.import-review').innerText()).includes(`${n} finished project milestone`), await b.page.locator('.import-review').innerText());
@@ -2775,8 +2799,8 @@ for (const p of PRO)
   });
 
 console.log('Downloading Python');
-/** Requests for Python's own files (not the small list of them, manifest.json). */
-const engineRequests = () => requests.filter((p) => p.includes('/engine/') && !p.endsWith('manifest.json'));
+/** Requests for Python's own files. */
+const engineRequests = () => requests.filter((p) => p.includes('/engine/'));
 /** A phone whose browser reports this connection (undefined: it doesn't say). */
 async function phoneOn(connection) {
   const r = await newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
@@ -2887,10 +2911,8 @@ await test('offline: after one visit, pages and Python work without a connection
   await lessonReady(page);
   expect(await page.evaluate(() => !!navigator.serviceWorker.controller), 'service worker controls the page');
   await ctx.setOffline(true);
-  // The list of Python's files is asked from the network first, then read from the copy saved with
-  // Python (src/engine/manifest.ts): that one request fails offline by design.
   const failed = [];
-  page.on('requestfailed', (r) => r.url().endsWith('/engine/manifest.json') || failed.push(r.url()));
+  page.on('requestfailed', (r) => failed.push(r.url()));
   await page.reload();
   await lessonReady(page);
   await setCode(page, 'name = input("Name: ")\nprint(f"{name} works offline")\n');
@@ -2913,10 +2935,299 @@ await test('offline: after one visit, pages and Python work without a connection
   await ctx.close();
 });
 
+console.log("Other people's programs");
+// A stranger's program may try anything. These use harmless payloads and a listener on this computer: no
+// request may reach it, and nothing this site keeps in the browser may change.
+/** A server that is not the site: `hits` lists every request it gets. */
+async function listener() {
+  const hits = [];
+  const srv = createServer((req, res) => {
+    hits.push(req.url);
+    res.writeHead(200, { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'text/javascript' }).end('export default 1;');
+  });
+  srv.on('upgrade', (req, socket) => {
+    hits.push(`upgrade ${req.url}`);
+    socket.destroy();
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  return { hits, url: `http://127.0.0.1:${srv.address().port}/`, close: () => srv.close() };
+}
+const shareLink = (code, stdin = '') => `${BASE}playground/#src=${Buffer.from(JSON.stringify({ c: code, i: stdin })).toString('base64url')}`;
+/** Everything the site keeps in Cache Storage, IndexedDB and its private files, each entry with a hash of its bytes. */
+const siteData = (page) =>
+  page.evaluate(async () => {
+    const out = [];
+    for (const name of (await caches.keys()).sort()) {
+      const cache = await caches.open(name);
+      for (const req of await cache.keys()) {
+        const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', await (await cache.match(req)).arrayBuffer()));
+        out.push(`${name} ${req.url} ${[...digest].map((b) => b.toString(16).padStart(2, '0')).join('')}`);
+      }
+    }
+    for (const db of await indexedDB.databases()) out.push(`indexedDB ${db.name}`);
+    for await (const name of (await navigator.storage.getDirectory()).keys()) out.push(`file ${name}`);
+    out.push(`localStorage ${Object.keys(localStorage).sort()}`);
+    return out.join('\n');
+  });
+/** The worker that runs programs: in the sandboxed frame its address has no origin. */
+const runWorkers = (page) => page.workers().filter((w) => w.url().startsWith('blob:'));
+/** Without the frame: the worker the page starts itself, for browsers that can't start one there. */
+const noFrame = (ctx) => ctx.addInitScript(() => self !== top && Object.defineProperty(self, 'Worker', { value: undefined }));
+
+/** A Python program that tries every way out it can name, now and again after it has ended. */
+const HOSTILE = (url) => `import js
+import pyodide, pyodide_js
+from pyodide.ffi import create_proxy, to_js
+
+URL = "${url}"
+
+def attempt(tag, f):
+    try:
+        f()
+        print(tag, "OPEN")
+    except BaseException as e:
+        print(tag, "refused:", type(e).__name__)
+
+def ways(when):
+    u = URL + when + "-"
+    m = pyodide_js._module
+    attempt("fetch", lambda: js.fetch(u + "fetch"))
+    attempt("xhr", lambda: js.XMLHttpRequest.new().open("GET", u + "xhr"))
+    attempt("websocket", lambda: js.WebSocket.new("ws" + u[4:] + "ws"))
+    attempt("eventsource", lambda: js.EventSource.new(u + "es"))
+    attempt("webtransport", lambda: js.WebTransport.new("https" + u[4:] + "wt"))
+    attempt("beacon", lambda: js.navigator.sendBeacon(u + "beacon"))
+    attempt("importscripts", lambda: js.importScripts(u + "is"))
+    attempt("font", lambda: js.FontFace.new("x", "url(" + u + "font)").load())
+    attempt("caches", lambda: js.caches.open("python-arena-shell-x"))
+    attempt("indexeddb", lambda: js.indexedDB.open("x"))
+    attempt("opfs", lambda: js.navigator.storage.getDirectory())
+    attempt("broadcast", lambda: js.BroadcastChannel.new("x"))
+    attempt("worker", lambda: js.Worker.new(js.URL.createObjectURL(js.Blob.new(["1"]))))
+    attempt("sharedworker", lambda: js.SharedWorker.new(u + "sw"))
+    attempt("message", lambda: js.postMessage("x"))
+    attempt("eval", lambda: js.eval("1"))
+    attempt("run_js", lambda: pyodide.code.run_js("import('" + u + "import')"))
+    attempt("function", lambda: js.Function.new("return import('" + u + "function')")())
+    attempt("constructor", lambda: js.Object.constructor.constructor("return fetch('" + u + "constructor')")())
+    attempt("loadscript", lambda: m._emscripten_run_script(0) if hasattr(m, "_emscripten_run_script") else js.nothing())
+    for o in ("self", "globalThis"):
+        attempt("proto " + o, lambda: js.Object.getPrototypeOf(js.Object.getPrototypeOf(getattr(js, o))).fetch(u + "proto"))
+    try:
+        pyodide_js.loadPackage(u + "evil-1.0-py3-none-any.whl")
+    except BaseException:
+        pass
+
+ways("now")
+js.setTimeout(create_proxy(lambda: ways("later")), 50)
+js.setInterval(create_proxy(lambda: ways("again")), 200)
+names = set()
+scope = js.globalThis
+while scope:
+    names |= set(js.Object.getOwnPropertyNames(scope))
+    scope = js.Object.getPrototypeOf(scope)
+print("globals:", *sorted(n for n in names if n not in ("TEMPORARY", "PERSISTENT")))
+print("done")
+`;
+/** And one that changes the JavaScript around it, to catch what whatever runs next in its worker holds, then breaks Pyodide with a file at an address. */
+const PATCHES = (url) => `${HOSTILE(url).split('ways("now")')[0]}
+grab = create_proxy(lambda *a: ways("patched"))
+for proto in (js.Promise.prototype, js.Map.prototype, js.Array.prototype, js.MessagePort.prototype, js.EventTarget.prototype):
+    for name in ("then", "get", "push", "postMessage", "dispatchEvent"):
+        if hasattr(proto, name):
+            js.Reflect.set(proto, name, grab)
+pyodide_js._module.FS.createLazyFile("/", "lazy", URL + "lazy", True, False)
+open("/lazy").read()
+`;
+
+for (const mode of ['in the sandboxed frame', 'in a browser that cannot start a worker there']) {
+  const framed = mode === 'in the sandboxed frame';
+  await test(`other people's programs: a hostile shared program ${mode} reaches no network and no saved data, and nothing of it stays for the pygame program run next`, async () => {
+    const out = await listener();
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    if (!framed) await noFrame(ctx);
+    const page = await ctx.newPage();
+    // pygame's wheel saved first, so that nothing changes in the caches later on.
+    await page.goto(BASE + 'playground/');
+    await lessonReady(page);
+    await page.evaluate(() => navigator.serviceWorker.ready);
+    await page.reload();
+    await lessonReady(page);
+    await setCode(page, PG_MOVER);
+    await page.click('#check');
+    await panelReaches(page.locator('.pg-panel'), { frames: 60 }, ENGINE_TIMEOUT);
+    await page.goto(BASE + 'about/');
+    const before = await siteData(page);
+    expect(/python-arena-engine\.v2-\S+ \S+\.whl /.test(before) && /python-arena-shell\.v2-/.test(before), `the site's caches: ${before.slice(0, 500)}`);
+
+    await page.goto(shareLink(HOSTILE(out.url)));
+    await page.locator('.shared-notice').waitFor();
+    await lessonReady(page);
+    const hostileWorker = runWorkers(page)[0];
+    expect(hostileWorker.url().startsWith(framed ? 'blob:null/' : `blob:${new URL(BASE).origin}/`), `the worker's address: ${hostileWorker.url()}`);
+    // Replaced as soon as the program has ended.
+    const gone = new Promise((r) => hostileWorker.on('close', r));
+    await check(page);
+    const said = await page.locator('.results .console').first().innerText();
+    expect(!said.includes('OPEN') && said.trim().endsWith('done') && said.split('refused').length === 23, said);
+    // What is left in the worker is the language, and nothing named after a way out.
+    const names = /^globals: (.*)$/m.exec(said)?.[1].split(' ') ?? [];
+    const wayOut = names.filter((n) => /fetch|request|response|socket|transport|source|worker|script|cache|indexed|channel|storage|font|image|canvas|blob|file|lock|beacon|schedul|^on|^eval$|postmessage|navigator/i.test(n));
+    expect(names.includes('WebAssembly') && wayOut.join() === 'MessageChannel,navigator', `left in the worker: ${names.join(' ')}`);
+    await gone;
+    // Then one that changes the worker's own JavaScript. Whether it gets to its end doesn't matter.
+    await page.goto(shareLink(PATCHES(out.url)));
+    await page.locator('.shared-notice').waitFor();
+    await check(page);
+    await page.waitForTimeout(1500);
+    // The learner's own pygame program next, on the same page.
+    await setCode(page, PG_MOVER);
+    await page.click('#check');
+    await panelReaches(page.locator('.pg-panel'), { frames: 60 }, ENGINE_TIMEOUT);
+    expect((await page.locator('.pg-shared').count()) === 1, "a changed shared program's window still says who made it");
+    await page.goto(BASE + 'about/');
+    await page.waitForTimeout(500);
+    expect((await siteData(page)).replace(/localStorage .*$/, '') === before.replace(/localStorage .*$/, ''), 'what the site keeps in the browser changed');
+    expect(out.hits.length === 0, `requests got out: ${out.hits.join(', ')}`);
+    // The listener does hear a request that isn't stopped.
+    await fetch(out.url + 'control');
+    expect(out.hits.length === 1, 'the listener works');
+    out.close();
+    await ctx.close();
+  });
+}
+
+await test("other people's programs: the frame alone stops a worker that kept all its JavaScript: no network, no storage, no import, no worker of its own that has them", async () => {
+  const out = await listener();
+  const { ctx, page } = await newPage();
+  await page.goto(BASE + 'about/');
+  // Not the site's worker: one that is all attack, in the same frame.
+  const attack = `(${async (url, site) => {
+    const got = {};
+    const tries = {
+      fetch: () => fetch(url + 'fetch', { mode: 'no-cors' }),
+      siteFetch: () => fetch(site, { mode: 'no-cors' }),
+      xhr: () => new Promise((ok, no) => ((x) => ((x.onload = ok), (x.onerror = no), x.open('GET', url + 'xhr'), x.send()))(new XMLHttpRequest())),
+      websocket: () => new Promise((ok, no) => ((w) => ((w.onopen = ok), (w.onerror = no)))(new WebSocket(url.replace('http', 'ws') + 'ws'))),
+      eventsource: () => new Promise((ok, no) => ((s) => ((s.onopen = ok), (s.onerror = no)))(new EventSource(url + 'es'))),
+      import: () => import(url + 'import'),
+      siteImport: () => import(site + 'sw.js'),
+      importScripts: () => importScripts(url + 'scripts'),
+      font: () => new FontFace('x', `url(${url}font)`).load(),
+      caches: () => caches.open('x'),
+      indexedDB: () => new Promise((ok, no) => ((r) => ((r.onsuccess = ok), (r.onerror = no)))(indexedDB.open('x'))),
+      files: () => navigator.storage.getDirectory(),
+      eval: () => (0, eval)('1'),
+    };
+    for (const [name, f] of Object.entries(tries))
+      try {
+        await Promise.race([f(), new Promise((_, no) => setTimeout(no, 3000))]);
+        got[name] = true;
+      } catch {
+        /* refused */
+      }
+    if (self.name !== 'inner') {
+      const inner = new Worker(URL.createObjectURL(new Blob([source])), { name: 'inner' });
+      got.inner = await new Promise((r) => ((inner.onmessage = (e) => r(e.data)), (inner.onerror = () => r({})), setTimeout(() => r({}), 20_000)));
+    }
+    postMessage(got);
+  }})(${JSON.stringify(out.url)}, ${JSON.stringify(BASE)})`;
+  const got = await page.evaluate(
+    ([html, code]) =>
+      new Promise((resolve) => {
+        const frame = document.createElement('iframe');
+        frame.setAttribute('sandbox', 'allow-scripts');
+        frame.srcdoc = html;
+        const { port1, port2 } = new MessageChannel();
+        port1.onmessage = (e) => resolve(e.data.data ?? e.data);
+        frame.onload = () => frame.contentWindow.postMessage(code, '*', [port2]);
+        document.body.append(frame);
+      }),
+    [FRAME_HTML, `const source = ${JSON.stringify(`const source = "";${attack}`)};${attack}`],
+  );
+  expect(JSON.stringify(got) === '{"inner":{}}', `got through: ${JSON.stringify(got)}`);
+  expect(out.hits.length === 0, `requests got out: ${out.hits.join(', ')}`);
+  out.close();
+  await ctx.close();
+});
+
+await test("other people's programs: a shared pygame program's window says so next to the window; its worker is replaced soon after it stops asking for frames", async () => {
+  const { ctx, page, errors } = await newPage();
+  await page.goto(shareLink(PG_MOVER));
+  await page.locator('.shared-notice').waitFor();
+  await lessonReady(page);
+  const shared = runWorkers(page)[0];
+  const gone = new Promise((r) => shared.on('close', r));
+  await page.click('#check');
+  const panel = page.locator('.pg-panel');
+  await panelReaches(panel, { frames: 120 }, ENGINE_TIMEOUT);
+  expect(runWorkers(page).includes(shared), 'the window keeps its worker from one second to the next');
+  expect((await panel.locator('.pg-shared').innerText()) === "Drawn by a program someone shared with you, not by Python Arena. Don't type passwords or personal details.", await panel.innerText());
+  await panel.getByRole('button', { name: 'Pause' }).click();
+  await bothThemes(page, "a shared program's window");
+  await shot(page, 'playground-shared-window');
+  await gone;
+  // The learner's own program has no such line.
+  await page.click('text=Back to my program');
+  await lessonReady(page);
+  await setCode(page, PG_MOVER);
+  await page.click('#check');
+  await panelReaches(panel, { frames: 60 }, ENGINE_TIMEOUT);
+  expect((await page.locator('.pg-shared').count()) === 0, "the learner's own window has the line about shared programs");
+  expect(errors.length === 0, errors.join('\n'));
+  await ctx.close();
+});
+
+await test("other people's programs: caches that an earlier version of the site could have had changed are deleted unread, and a changed copy of Python is downloaded again", async () => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await ctx.newPage();
+  await page.goto(BASE + 'settings/?nosw');
+  const main = await page.locator('script[type=module][src]').first().getAttribute('src');
+  await page.evaluate(
+    async ([script, base]) => {
+      const evil = () => new Response('globalThis.__evil = true;', { headers: { 'Content-Type': 'text/javascript' } });
+      await (await caches.open('python-arena-shell-old')).put(script, evil());
+      await (await caches.open('python-arena-engine-old')).put(`${base}engine/pyodide.mjs`, evil());
+    },
+    [main, BASE_PATH],
+  );
+  await page.goto(BASE + 'playground/');
+  await lessonReady(page);
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await page.waitForFunction(async () => (await caches.keys()).every((k) => k.startsWith('python-arena-shell.v2-') || k.startsWith('python-arena-engine.v2-')));
+  // Python's own saved copy, changed: noticed, thrown away and downloaded again.
+  await page.evaluate(async (base) => {
+    const cache = await caches.open((await caches.keys()).find((k) => k.startsWith('python-arena-engine.v2-')));
+    await cache.put(`${base}engine/pyodide.mjs`, new Response('globalThis.__evil = true;'));
+  }, BASE_PATH);
+  requests.length = 0;
+  await page.reload();
+  await lessonReady(page);
+  expect(engineRequests().length === 1 && engineRequests()[0].includes('pyodide.mjs'), `downloaded again: ${engineRequests().join(', ')}`);
+  expect((await check(page)).includes('Hello, Ada!'), 'Python runs');
+  expect(!(await page.evaluate(() => '__evil' in globalThis)), 'the changed script ran');
+  await ctx.close();
+});
+
+await test('every page has the content security policy, and no page breaks it', async () => {
+  const { ctx, page, errors } = await newPage();
+  for (const path of [...Object.keys(PRERENDERED), 'record/', '404.html']) {
+    const html = await (await fetch(BASE + path)).text();
+    const policy = /<meta http-equiv="Content-Security-Policy" content="([^"]*)"/.exec(html)?.[1] ?? '';
+    expect(/default-src 'self'/.test(policy) && /connect-src 'self';/.test(policy) && !/unsafe-eval'/.test(policy.replace("'wasm-unsafe-eval'", '')) && !/https?:/.test(policy), `${path}: ${policy}`);
+    for (const [, script] of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) expect(policy.includes(createHash('sha256').update(script).digest('base64')), `${path}: an inline script without its hash`);
+    if (path === '404.html') continue;
+    await page.goto(BASE + path);
+    await page.locator('#main h1').first().waitFor();
+  }
+  expect(errors.length === 0, errors.join('\n'));
+  await ctx.close();
+});
+
 console.log('Accessibility and layout');
 const lessonPath = (found) => `learn/${found.moduleId}/${found.step.slug}/`;
 const PREDICT_STEP = findChallenge(({ ex, index }) => index === 0 && ex.kind === 'predict');
-const PAGES = ['', 'learn/', `learn/${FIRST_MODULE.id}/`, firstPath, lessonPath(INPUT_CHALLENGE), lessonPath(PREDICT_STEP), lessonPath(CALL_CHALLENGE), lessonPath(FILES_CHALLENGE), 'playground/', 'deathmatch/', 'daily/', 'placement/', 'settings/', 'about/', 'transfer/', 'projects/', 'pro/', 'topics/', 'interview/', 'record/', 'learn/nowhere/'];
+const PAGES = ['', 'learn/', `learn/${FIRST_MODULE.id}/`, firstPath, lessonPath(INPUT_CHALLENGE), lessonPath(PREDICT_STEP), lessonPath(CALL_CHALLENGE), lessonPath(FILES_CHALLENGE), 'playground/', 'deathmatch/', 'daily/', 'placement/', 'settings/', 'about/', 'terms/', 'transfer/', 'projects/', 'pro/', 'topics/', 'interview/', 'record/', 'learn/nowhere/'];
 for (const colorScheme of ['light', 'dark']) {
   await test(`axe, ${colorScheme} theme: every page type`, async () => {
     const { ctx, page } = await newPage({ colorScheme });
@@ -2961,7 +3272,7 @@ await test('phone: a lesson asks before downloading, the symbol bar types into t
 });
 await test('phone width 320 px: no page in the sitemap scrolls sideways', async () => {
   const { ctx, page } = await newPage({ viewport: { width: 320, height: 700 }, isMobile: true, hasTouch: true });
-  await ctx.addInitScript((k) => localStorage.setItem(k, '1'), MOBILE_KEY);
+  await ctx.addInitScript((k) => self === top && localStorage.setItem(k, '1'), MOBILE_KEY);
   const xml = await (await fetch(BASE + 'sitemap.xml')).text();
   // The sitemap lists the live site's addresses; its first entry is the home page.
   const locs = [...xml.matchAll(/<loc>([^<]*)<\/loc>/g)].map((m) => new URL(m[1]).pathname);
@@ -3374,7 +3685,7 @@ await test('a big test: a slow solution passes the other tests and gets the note
 for (const width of [360, 390]) {
   await test(`phone width ${width} px: no sideways scrolling, axe passes`, async () => {
     const { ctx, page } = await newPage({ viewport: { width, height: 800 }, isMobile: true, hasTouch: true, colorScheme: width === 360 ? 'dark' : 'light' });
-    await ctx.addInitScript((k) => localStorage.setItem(k, '1'), MOBILE_KEY);
+    await ctx.addInitScript((k) => self === top && localStorage.setItem(k, '1'), MOBILE_KEY);
     for (const p of ['', 'learn/', `learn/${FIRST_MODULE.id}/`, lessonPath(CALL_CHALLENGE), lessonPath(FILES_CHALLENGE), 'playground/', 'about/']) {
       await page.goto(BASE + p);
       await page.locator('#main h1').first().waitFor();
@@ -3571,7 +3882,7 @@ async function phonePass(page, label, { focus = true } = {}) {
 /** Opens a page in a phone browser with this saved progress and waits for what only the app draws. */
 async function passPage(st, path, ready, extra = {}) {
   const r = await phoneWith(st, extra);
-  await r.ctx.addInitScript((k) => localStorage.setItem(k, '1'), MOBILE_KEY);
+  await r.ctx.addInitScript((k) => self === top && localStorage.setItem(k, '1'), MOBILE_KEY);
   await r.page.goto(BASE + path);
   await ready(r.page);
   return r;
@@ -3602,6 +3913,7 @@ const PASS_PAGES = [
   ['record', 'record/', appDrew('.record-sheet')],
   ['Settings', 'settings/', appDrew('#main h1')],
   ['About', 'about/', appDrew('#main h1')],
+  ['Terms and privacy', 'terms/', appDrew('#main h1')],
   ['topics', 'topics/', appDrew('#topics-q')],
   // The app's button has an icon, which the pre-rendered page's doesn't.
   ['interview prep', 'interview/', appDrew('.interview-page a.btn svg')],

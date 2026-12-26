@@ -1,10 +1,15 @@
 // Keeps Python Arena working offline once visited. The build (scripts/finish-build.mjs) fills in
-// VERSION and ASSETS. Python itself (public/engine) is not handled here: its worker keeps its own
-// copy in Cache Storage.
+// VERSION and ASSETS. Python itself (public/engine) is not handled here: the page keeps its own
+// copy in Cache Storage (src/engine/files.ts).
 const VERSION = "dev";
 const ASSETS = [];
 const BASE = new URL("./", self.location).pathname;
-const CACHE = "python-arena-shell-" + VERSION;
+// The names changed in December 2026 (they were python-arena-shell- and python-arena-engine-): a program
+// could write to the old ones, so what is there is deleted without being read. Only this version's own
+// cache is ever read below, never "any cache" (caches.match).
+const CACHE = "python-arena-shell.v2-" + VERSION;
+const ENGINE = "python-arena-engine.v2-";
+const saved = (request, options) => caches.open(CACHE).then((cache) => cache.match(request, options));
 
 self.addEventListener("install", (event) => {
   // Each file is checked with the server (cache: "no-cache"), not taken from the browser's HTTP cache:
@@ -13,7 +18,8 @@ self.addEventListener("install", (event) => {
   // from this deploy costs only a "not modified" answer.
   event.waitUntil(
     caches
-      .open(CACHE)
+      .delete(CACHE)
+      .then(() => caches.open(CACHE))
       .then((cache) => cache.addAll(ASSETS.map((a) => new Request(BASE + a, { cache: "no-cache" }))))
       .then(() => self.skipWaiting()),
   );
@@ -23,7 +29,7 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k.startsWith("python-arena-shell-") && k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith("python-arena-") && k !== CACHE && !k.startsWith(ENGINE)).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });
@@ -50,10 +56,10 @@ self.addEventListener("fetch", (event) => {
         })
         .catch(
           async () =>
-            (await caches.match(url.pathname, { ignoreSearch: true })) ||
+            (await saved(url.pathname, { ignoreSearch: true })) ||
             // Pages are saved at their folder address (/learn/printing/); links may leave off the slash.
-            (!url.pathname.endsWith("/") && (await caches.match(url.pathname + "/", { ignoreSearch: true }))) ||
-            (await caches.match(BASE)) ||
+            (!url.pathname.endsWith("/") && (await saved(url.pathname + "/", { ignoreSearch: true }))) ||
+            (await saved(BASE)) ||
             Response.error(),
         ),
     );
@@ -62,7 +68,7 @@ self.addEventListener("fetch", (event) => {
 
   // Built files have content hashes in their names, so a saved copy never goes stale.
   event.respondWith(
-    caches.match(request, { ignoreSearch: true }).then(
+    saved(request, { ignoreSearch: true }).then(
       (hit) =>
         hit ||
         fetch(request).then((res) => {

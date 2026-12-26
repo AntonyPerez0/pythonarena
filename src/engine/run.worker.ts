@@ -1,11 +1,15 @@
 /// <reference lib="webworker" />
-// The run worker: downloads Pyodide once into Cache Storage, starts Python from there and runs
-// programs with src/engine/arena.py, one test case after another. The page kills this worker when a
-// case runs past the time limit (an endless loop) and carries on in a new one, which starts from the
-// cache in a second or two.
+// The run worker: starts Python from the files the page hands it and runs programs with
+// src/engine/arena.py, one test case after another. The page ends this worker when a case runs past the
+// time limit (an endless loop) and carries on in a new one, which starts in a second or two.
+//
+// The programs can be a stranger's (a Playground link), so this worker has nothing worth taking: it lives
+// in a sandboxed frame without a network or this site's storage (src/engine/runner.ts), it removes what it
+// doesn't need from itself before any program runs (src/engine/lockdown.ts), and it asks the page for the
+// one file it may need later (pygame's wheel) by name.
 import harness from "./arena.py?raw";
 import pygameShim from "./arena_pygame.py?raw";
-import { CACHE_PREFIX, downloadSize, type Manifest } from "./manifest";
+import { lockDown } from "./lockdown";
 import type { RunInput, RunResult, WindowResult } from "./types";
 
 declare const self: DedicatedWorkerGlobalScope;
@@ -19,93 +23,45 @@ type Pyodide = {
   loadPackage(url: string, options?: object): Promise<unknown>;
 };
 
-const CONTENT_TYPES: Record<string, string> = { wasm: "application/wasm", mjs: "text/javascript", json: "application/json", zip: "application/zip" };
-const typeOf = (name: string) => CONTENT_TYPES[name.split(".").pop() ?? ""] ?? "application/octet-stream";
-
 let py: Pyodide | null = null;
 let runner: ReturnType<Pyodide["pyimport"]>["run"] | null = null;
 let usesPygame: ReturnType<Pyodide["pyimport"]>["uses_pygame"] | null = null;
 let runs = 0;
-let engine: { base: string; manifest: Manifest; cache: Cache } | null = null;
-/** The packages loaded into Python so far (pygame-ce), each loaded once per worker. */
-const loaded = new Map<string, Promise<void>>();
+/** The packages this version of the engine has (each one's wheel), and the ones loaded into Python so far. */
+let packages: Record<string, string> = {};
+const loaded = new Set<string>();
 
-const post = (m: unknown, transfer: Transferable[] = []) => self.postMessage(m, transfer);
+// Kept from before lockDown() removes them.
+const send = self.postMessage.bind(self);
+const FileResponse = Response;
+const post = (m: unknown) => send(m);
 
-/** Reads a response's body to the end, reporting each chunk's size. */
-async function readAll(res: Response, onChunk: (n: number) => void): Promise<Uint8Array> {
-  const reader = res.body!.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks.push(value);
-    size += value.length;
-    onChunk(value.length);
-  }
-  const all = new Uint8Array(size);
-  let at = 0;
-  for (const c of chunks) {
-    all.set(c, at);
-    at += c.length;
-  }
-  return all;
-}
+/** Pyodide asks for its files by address. This one names no real site; the files are the page's (below). */
+const NOWHERE = "https://engine.invalid/";
 
 /**
- * Copies the packages (pygame-ce) that an older version of the engine had saved, because a program
- * imported them, into this version's cache, so they still work offline once download() deletes the
- * older caches. Only an unchanged wheel is copied: the same file name, which carries its version and
- * platform. A new wheel is downloaded when a program imports it (loadPackage), as for a learner who
- * never ran it: the download the page asks about on mobile data is the engine alone.
+ * Lets Pyodide "fetch" these files, and nothing else, while `job` runs. There is no real fetch behind it:
+ * any other address is refused.
  */
-async function keepPackages(base: string, m: Manifest, cache: Cache) {
-  for (const key of await caches.keys()) {
-    if (!key.startsWith(CACHE_PREFIX) || key === CACHE_PREFIX + m.version) continue;
-    const old = await caches.open(key);
-    for (const pkg of Object.values(m.packages ?? {})) {
-      const wheel = await old.match(base + pkg.file);
-      if (wheel && !(await cache.match(base + pkg.file))) await cache.put(base + pkg.file, wheel);
-    }
+async function withFiles<T>(files: Record<string, ArrayBuffer>, job: () => Promise<T>): Promise<T> {
+  const byUrl = new Map(Object.entries(files).map(([name, data]) => [NOWHERE + name, data]));
+  const serve = async (input: unknown) => {
+    const url = String(input);
+    const data = byUrl.get(url);
+    if (!data) throw new TypeError(`${url} isn't one of the engine's files`);
+    return new FileResponse(data, { headers: { "Content-Type": url.endsWith(".wasm") ? "application/wasm" : "application/octet-stream" } });
+  };
+  Object.defineProperty(self, "fetch", { value: serve, configurable: true });
+  try {
+    return await job();
+  } finally {
+    Reflect.deleteProperty(self, "fetch");
   }
 }
 
-/** Downloads every engine file that isn't in the cache yet, with progress, and saves it there (unpacked). */
-async function download(base: string, m: Manifest, cache: Cache) {
-  const missing: string[] = [];
-  for (const name of m.order) if (!(await cache.match(base + name))) missing.push(name);
-  const total = missing.reduce((a, f) => a + downloadSize(m, f), 0);
-  let loaded = 0;
-  post({ type: "progress", loaded, total: Math.max(total, 1), stage: missing.length ? "download" : "cache" });
-  for (const name of missing) {
-    const gz = m.gzip[name] != null && typeof DecompressionStream === "function";
-    const res = await fetch(base + name + (gz ? ".gz" : ""), { cache: "no-cache" });
-    if (!res.ok) throw new Error(`couldn't download ${name} (HTTP ${res.status})`);
-    let body = await readAll(res, (n) => {
-      loaded += n;
-      post({ type: "progress", loaded, total, stage: "download" });
-    });
-    // Some servers unpack a .gz file on the way already (Content-Encoding: gzip); then it's the file itself.
-    if (gz && body[0] === 0x1f && body[1] === 0x8b) body = new Uint8Array(await new Response(new Blob([body as BlobPart]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
-    if (body.length !== m.files[name]) throw new Error(`${name} arrived incomplete (${body.length} of ${m.files[name]} bytes)`);
-    await cache.put(base + name, new Response(body as BlobPart, { headers: { "Content-Type": typeOf(name), "Content-Length": String(body.length) } }));
-  }
-  // Kept packages are only for offline use: one that can't be copied is downloaded when a program
-  // imports it, and never stops Python from starting.
-  await keepPackages(base, m, cache).catch(() => {});
-  // The manifest too, so the engine can start offline.
-  await cache.put(base + "manifest.json", new Response(JSON.stringify(m), { headers: { "Content-Type": "application/json" } }));
-  // Older versions of the engine are no longer needed.
-  for (const key of await caches.keys()) if (key.startsWith(CACHE_PREFIX) && key !== CACHE_PREFIX + m.version) await caches.delete(key);
-}
-
-/** A cached engine file as a module the worker can import. */
-async function importCached(cache: Cache, url: string) {
-  const res = await cache.match(url);
-  if (!res) throw new Error(`${url} is missing from the cache`);
-  const blob = new Blob([await res.arrayBuffer()], { type: "text/javascript" });
-  const href = URL.createObjectURL(blob);
+/** A module from its text. */
+async function importText(data: BlobPart) {
+  const href = URL.createObjectURL(new Blob([data], { type: "text/javascript" }));
   try {
     return await import(/* @vite-ignore */ href);
   } finally {
@@ -113,34 +69,28 @@ async function importCached(cache: Cache, url: string) {
   }
 }
 
-async function start(base: string, m: Manifest) {
-  const cache = await caches.open(CACHE_PREFIX + m.version);
-  engine = { base, manifest: m, cache };
-  await download(base, m, cache);
-  // Pyodide fetches its files (the interpreter, the standard library) itself: serve them from the cache.
-  const realFetch = self.fetch.bind(self);
-  self.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    if (url.startsWith(base)) {
-      const hit = await cache.match(url);
-      if (hit) return hit;
-    }
-    return realFetch(input, init);
-  };
-  post({ type: "progress", loaded: 1, total: 1, stage: "start" });
-  const loader = await importCached(cache, base + "pyodide.mjs");
-  const asm = await importCached(cache, base + "pyodide.asm.mjs");
-  const lockFileContents = await (await cache.match(base + "pyodide-lock.json"))!.json();
-  py = (await loader.loadPyodide({
-    indexURL: base,
-    lockFileContents,
-    createPyodideModule: asm.default,
-    // Nothing is printed outside a run; during a run, the harness takes the output.
-    stdout: () => {},
-    stderr: () => {},
-    // UTF-8 mode, as the build's CPython runs (-X utf8): open() without an encoding says utf-8, not UTF-8.
-    env: { HOME: "/home/pyodide", PYTHONHASHSEED: "random", PYTHONUTF8: "1" },
-  })) as Pyodide;
+async function start(files: Record<string, ArrayBuffer>) {
+  // Pyodide tells an old-style worker, which it doesn't start in, by a working importScripts. In the
+  // sandboxed frame this is one, but its import() is all Pyodide needs.
+  Reflect.deleteProperty(WorkerGlobalScope.prototype, "importScripts");
+  const loader = await importText(files["pyodide.mjs"]);
+  const asm = await importText(files["pyodide.asm.mjs"]);
+  const lockFileContents = JSON.parse(new TextDecoder().decode(files["pyodide-lock.json"]));
+  py = await withFiles(
+    files,
+    async () =>
+      (await loader.loadPyodide({
+        indexURL: NOWHERE,
+        packageBaseUrl: NOWHERE,
+        lockFileContents,
+        createPyodideModule: asm.default,
+        // Nothing is printed outside a run; during a run, the harness takes the output.
+        stdout: () => {},
+        stderr: () => {},
+        // UTF-8 mode, as the build's CPython runs (-X utf8): open() without an encoding says utf-8, not UTF-8.
+        env: { HOME: "/home/pyodide", PYTHONHASHSEED: "random", PYTHONUTF8: "1" },
+      })) as Pyodide,
+  );
   py.FS.mkdirTree("/arena");
   py.FS.writeFile("/arena/arena.py", harness);
   py.FS.writeFile("/arena/arena_pygame.py", pygameShim);
@@ -148,41 +98,33 @@ async function start(base: string, m: Manifest) {
   const arena = py.pyimport("arena");
   runner = arena.run;
   usesPygame = arena.uses_pygame;
+  // Nothing after this line can reach outside the worker, and no program has run before it.
+  lockDown(self);
 }
 
-/**
- * Loads a package (pygame-ce) into Python, downloading its wheel into the cache the first time
- * (the page shows the progress). Pyodide fetches the wheel itself, from the cache.
- */
-function loadPackage(name: string): Promise<void> {
-  const known = loaded.get(name);
-  if (known) return known;
-  const job = (async () => {
-    const { base, manifest: m, cache } = engine!;
-    const pkg = m.packages?.[name];
-    if (!pkg) throw new Error(`${name} isn't part of this version of the engine`);
-    const url = base + pkg.file;
-    if (!(await cache.match(url))) {
-      const total = downloadSize(m, pkg.file);
-      let got = 0;
-      post({ type: "package", name, loaded: 0, total });
-      const gz = m.gzip[pkg.file] != null && typeof DecompressionStream === "function";
-      const res = await fetch(url + (gz ? ".gz" : ""), { cache: "no-cache" });
-      if (!res.ok) throw new Error(`couldn't download ${name} (HTTP ${res.status})`);
-      let body = await readAll(res, (n) => {
-        got += n;
-        post({ type: "package", name, loaded: got, total });
-      });
-      if (gz && body[0] === 0x1f && body[1] === 0x8b) body = new Uint8Array(await new Response(new Blob([body as BlobPart]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
-      if (body.length !== m.files[pkg.file]) throw new Error(`${name} arrived incomplete (${body.length} of ${m.files[pkg.file]} bytes)`);
-      await cache.put(url, new Response(body as BlobPart, { headers: { "Content-Type": "application/zip", "Content-Length": String(body.length) } }));
-      post({ type: "package", name, loaded: total, total, done: true });
-    }
-    await py!.loadPackage(url, { messageCallback: () => {}, errorCallback: () => {} });
-  })();
-  loaded.set(name, job);
-  job.catch(() => loaded.delete(name));
-  return job;
+let arrived: ((data: ArrayBuffer) => void) | null = null;
+
+/** Asks the page for a package's wheel. The page downloads it (or ends this worker when it can't). */
+const askFor = (name: string) =>
+  new Promise<ArrayBuffer>((resolve) => {
+    arrived = resolve;
+    post({ type: "need", name });
+  });
+
+/** Loads a package (pygame-ce) into Python, once per worker. */
+async function loadPackage(name: string): Promise<void> {
+  const file = packages[name];
+  const wheel = await askFor(name);
+  // SDL, inside pygame, comes with scraps of JavaScript for a page's canvas, sound and mouse cursor, which
+  // Pyodide compiles with eval as it loads. The page's policy allows no eval, and there is no canvas here,
+  // so each becomes a function that does nothing.
+  Object.defineProperty(self, "eval", { value: () => () => 0, configurable: true });
+  try {
+    await withFiles({ [file]: wheel }, () => py!.loadPackage(NOWHERE + file, { messageCallback: () => {}, errorCallback: () => {} }));
+  } finally {
+    Reflect.deleteProperty(self, "eval");
+  }
+  loaded.add(name);
 }
 
 /** Loads the packages a program imports (pygame for `import pygame`) before it runs. */
@@ -194,7 +136,7 @@ async function packagesFor(files: Record<string, string>, cases: RunInput[]) {
   } finally {
     proxy.destroy();
   }
-  if (pygame && engine?.manifest.packages?.["pygame-ce"]) await loadPackage("pygame-ce");
+  if (pygame && packages["pygame-ce"] && !loaded.has("pygame-ce")) await loadPackage("pygame-ce");
 }
 
 type Converted = { exit: number; truncated: boolean; files: Map<string, string | Uint8Array> | Record<string, string | Uint8Array>; callStart: number | null; callError: boolean; loadInput: boolean; callValue: "none" | "value" | null; window: WindowResult | null };
@@ -247,16 +189,19 @@ function runCase(index: number, files: Record<string, string>, main: string, c: 
 
 let ready: Promise<void> | null = null;
 
-self.onmessage = async (e: MessageEvent) => {
+self.addEventListener("message", async (e: MessageEvent) => {
   const m = e.data;
   if (m.type === "init") {
-    ready = start(m.base, m.manifest).then(
+    packages = m.packages;
+    ready = start(m.files).then(
       () => post({ type: "ready" }),
       (err) => {
         post({ type: "fatal", message: err instanceof Error ? err.message : String(err) });
         throw err;
       },
     );
+  } else if (m.type === "package") {
+    arrived?.(m.data);
   } else if (m.type === "run") {
     try {
       await ready;
@@ -283,4 +228,13 @@ self.onmessage = async (e: MessageEvent) => {
     }
     post({ type: "done" });
   }
-};
+});
+
+// The page waits for this: it means that a worker started this way can run, and load Pyodide the way start() does.
+importText("export {};").then(
+  () => post({ type: "hello" }),
+  (err) =>
+    setTimeout(() => {
+      throw err;
+    }),
+);

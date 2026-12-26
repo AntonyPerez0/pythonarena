@@ -117,11 +117,7 @@ function startAndFocusCheck() {
 /** Asks before the one-time download when the learner may be on mobile data. */
 export function DownloadCard({ what, now = "read the lesson now", button = "Check" }: { what: string; now?: string; button?: string }) {
   const allow = useStore((s) => s.settings.mobileData);
-  const [mb, setMb] = useState<number | null>(null);
-  useEffect(() => {
-    downloadMegabytes().then(setMb);
-  }, []);
-  const size = mb ? `${mb} MB` : "about 6 MB";
+  const size = `${downloadMegabytes()} MB`;
   const data = mobileData();
   return (
     <section className="card data-card" aria-labelledby="dl-h">
