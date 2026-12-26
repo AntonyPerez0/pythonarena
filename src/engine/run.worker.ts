@@ -190,8 +190,11 @@ function runCase(index: number, files: Record<string, string>, main: string, c: 
 let ready: Promise<void> | null = null;
 
 self.addEventListener("message", async (e: MessageEvent) => {
+  // Only the page's own messages: a program can send this worker events it made up, and files it made up
+  // would be imported as the worker's own code. For the same reason Python starts only once.
+  if (!e.isTrusted) return;
   const m = e.data;
-  if (m.type === "init") {
+  if (m.type === "init" && !ready) {
     packages = m.packages;
     ready = start(m.files).then(
       () => post({ type: "ready" }),
