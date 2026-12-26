@@ -2,6 +2,9 @@
 export const REPO = "AntonyPerez0/pythonarena";
 export const REPO_URL = `https://github.com/${REPO}`;
 export const SITE_NAME = "Python Arena";
+/** Where abuse, copyright and private matters go: the only email address on the site. */
+export const CONTACT_EMAIL = "contact@pythonarena.org";
+export const CONTACT_URL = `mailto:${CONTACT_EMAIL}`;
 export const MOOC_URL = "https://programming-26.mooc.fi";
 /** The MOOC's name, as its pages give it. */
 export const MOOC_NAME = "Python Programming MOOC 2026";
@@ -43,4 +46,17 @@ export function reportUrl(r: ReportInfo): string {
     .join("\n");
   const q = new URLSearchParams({ title: `[${r.kind}] ${r.title}`, body });
   return `${REPO_URL}/issues/new?${q.toString()}`;
+}
+
+/** The longest mailto: address made: some browsers and email apps cut or refuse longer ones. */
+const MAX_MAILTO = 1900;
+
+/** A link that starts an email reporting the shared program this share link opens. The link is put in when it fits. */
+export function reportProgramUrl(link: string): string {
+  const url = (shown: string) => {
+    const body = ["What does this program do that it shouldn't?", "", "Where did you find the link?", "", "The link:", shown].join("\r\n");
+    return `${CONTACT_URL}?subject=${encodeURIComponent(`Report a shared program on ${SITE_NAME}`)}&body=${encodeURIComponent(body)}`;
+  };
+  const full = url(link);
+  return full.length < MAX_MAILTO ? full : url("(please paste it here)");
 }
