@@ -46,14 +46,19 @@ function hello(connect: (runner: Runner) => Runner["post"], signal: AbortSignal,
   });
 }
 
-/** The worker's code, as the build made it (offline, the service worker has it). */
+let code: string | null = null;
+/**
+ * The worker's code, as the build made it (offline, the service worker has it). Kept for the next worker:
+ * once the site is updated, an open page can't get its own version of it again.
+ */
 async function workerCode(): Promise<string> {
+  if (code !== null) return code;
   const res = await fetch(workerUrl);
   if (!res.ok) throw new Error(`couldn't load the Python worker (HTTP ${res.status})`);
-  return res.text();
+  return (code = await res.text());
 }
 
-async function inFrame(code: string, signal: AbortSignal): Promise<Runner> {
+async function inFrame(source: string, signal: AbortSignal): Promise<Runner> {
   const frame = document.createElement("iframe");
   frame.setAttribute("sandbox", "allow-scripts");
   frame.setAttribute("aria-hidden", "true");
@@ -70,7 +75,7 @@ async function inFrame(code: string, signal: AbortSignal): Promise<Runner> {
       (runner) => {
         port1.onmessage = (e: MessageEvent) => ("error" in e.data ? runner.onError(String(e.data.error)) : runner.onMessage(e.data.data));
         // "*": the frame's origin has no name. Only the frame made here gets this.
-        frame.onload = () => frame.contentWindow!.postMessage(code, "*", [port2]);
+        frame.onload = () => frame.contentWindow!.postMessage(source, "*", [port2]);
         document.body.append(frame);
         return (data, transfer = []) => port1.postMessage({ data, transfer }, transfer);
       },
@@ -97,10 +102,10 @@ function fromBlob(signal: AbortSignal): Promise<Runner> {
 /** A new worker, up and waiting for Pyodide's files. Aborting the signal ends it, at any time. */
 export async function startRunner(signal: AbortSignal): Promise<Runner> {
   if (sandboxed) {
-    const code = await workerCode();
+    const source = await workerCode();
     signal.throwIfAborted();
     try {
-      const runner = await inFrame(code, signal);
+      const runner = await inFrame(source, signal);
       worked = true;
       return runner;
     } catch (e) {

@@ -17,7 +17,7 @@ Pyodide's source code, at the same version, is at https://github.com/pyodide/pyo
 
 ## pygame (downloaded by the browser only for a program that uses it)
 
-`engine-packages/pygame_ce-2.5.7-cp314-cp314-pyemscripten_2026_0_wasm32.whl` is Pyodide's build of [pygame-ce](https://github.com/pygame-community/pygame-ce) 2.5.7, unchanged: the file Pyodide publishes for this version (its SHA-256 is the one in `pyodide-lock.json`, which `scripts/copy-engine.mjs` checks). The site serves it at `engine/`, and a browser downloads it the first time a program imports pygame. Its license text, `pygame-ce-LGPL-2.1.txt`, is in `engine-licenses/` and published at `engine/licenses/`.
+`engine-packages/pygame_ce-2.5.7-cp314-cp314-pyemscripten_2026_0_wasm32.whl` is Pyodide's build of [pygame-ce](https://github.com/pygame-community/pygame-ce) 2.5.7, unchanged: the file Pyodide publishes for this version (its SHA-256 is the one in `pyodide-lock.json`, which `scripts/copy-engine.mjs` checks). The site serves it at `engine/`, and a browser downloads it the first time a program imports pygame. Its license text, `pygame-ce-LGPL-2.1.txt`, is in `engine-licenses/` and published at `engine/licenses/`, as are the font's, `FreeSansBold-GPL-3.0.txt`, and this file.
 
 | Component | Where it is | License |
 |---|---|---|
@@ -25,7 +25,7 @@ Pyodide's source code, at the same version, is at https://github.com/pyodide/pyo
 | [SDL 2](https://www.libsdl.org), SDL_ttf, SDL_image | the wheel and `pyodide.asm.wasm` | zlib license |
 | [FreeType](https://freetype.org) (draws text) | the wheel | The FreeType Project License: portions of this software are copyright © The FreeType Project (www.freetype.org). All rights reserved. |
 | libpng, zlib, libjpeg (reads images) | the wheel | libpng license, zlib license; this software is based in part on the work of the Independent JPEG Group |
-| `freesansbold.ttf`, pygame's default font ([GNU FreeFont](https://www.gnu.org/software/freefont/)) | the wheel | GNU General Public License 3 with the font exception |
+| `freesansbold.ttf`, pygame's default font ([GNU FreeFont](https://www.gnu.org/software/freefont/)) | the wheel | GNU General Public License. The file, from 2002, names no version, so any version applies; the text here is version 3. Later releases of the font are under version 3 or later, with an exception for documents that embed it |
 
 pygame-ce's source code, at the same version, is at https://github.com/pygame-community/pygame-ce (the tag `2.5.7`), and Pyodide's recipe that builds it at https://github.com/pyodide/pyodide (the release tag named after the version in `package.json`). Python Arena runs pygame without a screen (its own module, `src/engine/arena_pygame.py`, replaces pygame's window, keyboard, mouse, clock and sound while a program runs); it doesn't change pygame's files, and you can use another build of pygame-ce in their place.
 

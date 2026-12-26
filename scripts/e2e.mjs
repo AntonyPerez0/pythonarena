@@ -2972,7 +2972,7 @@ const siteData = (page) =>
 /** The worker that runs programs: in the sandboxed frame its address has no origin. */
 const runWorkers = (page) => page.workers().filter((w) => w.url().startsWith('blob:'));
 /** Without the frame: the worker the page starts itself, for browsers that can't start one there. */
-const noFrame = (ctx) => ctx.addInitScript(() => self !== top && Object.defineProperty(self, 'Worker', { value: undefined }));
+const noFrame = (ctx) => ctx.addInitScript(() => self === top && Object.defineProperty(HTMLIFrameElement.prototype, 'contentWindow', { get: () => ({ postMessage: (code, to, [port]) => port.postMessage({ error: 'no worker here' }) }) }));
 
 /** A Python program that tries every way out it can name, now and again after it has ended. */
 const HOSTILE = (url) => `import js
@@ -3039,6 +3039,27 @@ for proto in (js.Promise.prototype, js.Map.prototype, js.Array.prototype, js.Mes
 pyodide_js._module.FS.createLazyFile("/", "lazy", URL + "lazy", True, False)
 open("/lazy").read()
 `;
+/** And one that sends its worker made-up messages, so that the worker's own code would import a file from an address. It is a pygame program, whose worker stays for a few seconds. */
+const FORGED = (url) => `import js, pygame
+from pyodide.ffi import create_proxy
+
+def made(**fields):
+    o = js.Object.new()
+    for k, v in fields.items():
+        js.Reflect.set(o, k, v)
+    return o
+
+for name in ("Blob", "WorkerGlobalScope"):
+    js.Reflect.set(js.globalThis, name, js.Map)
+js.Reflect.set(js.URL, "revokeObjectURL", create_proxy(lambda *a: None))
+names = ("pyodide.mjs", "pyodide.asm.mjs", "pyodide-lock.json")
+files = made(**{n: js.Uint8Array.new(4) for n in names})
+for address in ("${url}forged.js", "${BASE}sw.js?forged", "${BASE}forged.js"):
+    js.Reflect.set(js.URL, "createObjectURL", create_proxy(lambda *a, address=address: address))
+    for kind in ("init", "package", "run"):
+        js.globalThis.dispatchEvent(js.MessageEvent.new("message", made(data=made(type=kind, files=files, packages=made(), data=js.ArrayBuffer.new(4)))))
+print("sent")
+`;
 
 for (const mode of ['in the sandboxed frame', 'in a browser that cannot start a worker there']) {
   const framed = mode === 'in the sandboxed frame';
@@ -3080,6 +3101,13 @@ for (const mode of ['in the sandboxed frame', 'in a browser that cannot start a 
     await page.locator('.shared-notice').waitFor();
     await check(page);
     await page.waitForTimeout(1500);
+    // Then one that forges the page's messages to its worker.
+    await page.goto(shareLink(FORGED(out.url)));
+    await page.locator('.shared-notice').waitFor();
+    requests.length = 0;
+    expect((await check(page)).includes('sent'), 'the made-up messages were sent');
+    await page.waitForTimeout(1500);
+    expect(requests.every((p) => !p.endsWith('forged.js')), `the worker asked the site for ${requests.join(', ')}`);
     // The learner's own pygame program next, on the same page.
     await setCode(page, PG_MOVER);
     await page.click('#check');
