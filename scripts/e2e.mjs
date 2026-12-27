@@ -3950,6 +3950,10 @@ await test('before the first run: pygame windows ask too (the Playground\'s, a c
   await panel.getByRole('button', { name: 'Run the window' }).click();
   await asked(page, "the window's own button");
   await decline(page, "the window's own button");
+  await page.getByRole('button', { name: 'Run it again' }).click();
+  await asked(page, 'Run it again');
+  await decline(page, 'Run it again');
+  expect((await panel.getByRole('button', { name: 'Run the window' }).count()) === 1, 'the window still waits for its button');
   if (SHOT_STEP) {
     await page.goto(BASE + `learn/${SHOT_STEP.moduleId}/${SHOT_STEP.step.slug}/`);
     const figure = page.locator('article.step-text .pg-shot').first();

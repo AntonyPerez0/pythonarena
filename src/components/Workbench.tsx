@@ -136,6 +136,11 @@ export default function Workbench({ ex, progress, onChange, onPass, report }: Pr
     setShowConsole(!showConsole);
   };
 
+  /** "Run it again" under a pygame program's window: a new window, which runs the code as it is now. */
+  const runWindowAgain = async () => {
+    if (await askToAgree()) setWindowRun((n) => n + 1);
+  };
+
   const reset = () => {
     if (!confirm("Reset this challenge to its starting code? Your changes will be lost.")) return;
     setCode(ex.seed);
@@ -217,7 +222,7 @@ export default function Workbench({ ex, progress, onChange, onPass, report }: Pr
             />
           </Suspense>
           <p className="muted small">
-            {windowTest?.window?.events.length ? "It starts with what the task's test does in the window. " : ""}Changed your code? <button type="button" className="btn-link" onClick={() => setWindowRun((n) => n + 1)}>Run it again</button>.
+            {windowTest?.window?.events.length ? "It starts with what the task's test does in the window. " : ""}Changed your code? <button type="button" className="btn-link" onClick={runWindowAgain}>Run it again</button>.
           </p>
         </div>
       )}
