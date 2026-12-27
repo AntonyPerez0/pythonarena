@@ -11,8 +11,8 @@
 // tests (once a lesson has one: its slow solution gets the note that it is too slow for a big input),
 // the links to the other Arena sites, pygame lessons
 // (once the course has them), other people's programs (hostile ones, from a share link, that try every way
-// out of the worker), and axe (WCAG 2.2 AA) on every page type in both themes and at phone
-// widths, with the phone pass at the end: every page type at 320, 360, 390 and 412 px in both themes
+// out of the worker), the question about the terms before a visitor's first run, and axe (WCAG 2.2 AA) on
+// every page type in both themes and at phone widths, with the phone pass at the end: every page type at 320, 360, 390 and 412 px in both themes
 // (axe, no sideways scrolling, tap targets of 24 px, a visible focus).
 //
 // The lessons, drills and projects tested are picked from the build's own files (src/generated/), by
@@ -36,8 +36,10 @@ import { checkRules, parseTemplate } from '../src/grader/assemble.js';
 import { joinFiles, splitFiles } from '../src/grader/files.js';
 import { describeEvents } from '../src/components/window-blocks.ts';
 import { FRAME_HTML } from '../src/engine/frame.ts';
+import { AGREED_KEY, TERMS_VERSION } from '../src/lib/agree.ts';
 import { CONTACT_EMAIL } from '../src/lib/site.ts';
 import { groupNextParts } from '../src/lib/group-end.ts';
+import { decodeTransfer } from '../src/lib/transfer.ts';
 import { readZip, zipProject } from './pro-track/project.mjs';
 import { readProTrack } from './pro-track/site.mjs';
 
@@ -117,8 +119,17 @@ const lineRows = (line) =>
     }
     return [...rows.entries()].sort((a, b) => a[0] - b[0]).map(([, row]) => row);
   });
+/**
+ * A new browser. It has accepted the terms (src/lib/agree.ts), as a learner has after their first run, so
+ * the tests run programs without being asked; with `agreed: false` it hasn't.
+ */
+async function newContext({ agreed = true, ...opts } = {}) {
+  const ctx = await browser.newContext(opts);
+  if (agreed) await ctx.addInitScript(([k, v]) => self !== top || localStorage.getItem(k) || localStorage.setItem(k, v), [AGREED_KEY, JSON.stringify({ version: TERMS_VERSION, date: '2026-12-27T12:00:00.000Z' })]);
+  return ctx;
+}
 async function newPage(opts = {}) {
-  const ctx = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1280, height: 900 }, ...opts });
+  const ctx = await newContext({ serviceWorkers: 'block', viewport: { width: 1280, height: 900 }, ...opts });
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -203,7 +214,8 @@ async function openChallenge(page, { moduleId, step, index, ex = index ? step.mo
   await page.goto(BASE + `learn/${moduleId}/${step.slug}/`);
   // A step whose first challenge is "What does it print?" starts Python only once a challenge that runs
   // code is open, so the tab comes first, and a "What does it print?" challenge doesn't wait for Python.
-  if (index > 0) await page.locator('.challenge-tab').nth(index).click();
+  // The button, not the pre-rendered page's picture of it, which does nothing.
+  if (index > 0) await page.locator('button.challenge-tab').nth(index).click();
   await page.locator('.task-card', { hasText: `Challenge ${index + 1} of` }).waitFor();
   if (ex.kind !== 'predict') await lessonReady(page);
 }
@@ -2183,7 +2195,7 @@ await test('moving progress: over 8,000 characters the page says some apps cut l
 });
 
 await test('moving progress: /transfer/ works offline after a visit', async () => {
-  const ctx = await browser.newContext({ ...PHONE });
+  const ctx = await newContext({ ...PHONE });
   const page = await ctx.newPage();
   await page.goto(BASE + 'settings/');
   await page.evaluate(() => navigator.serviceWorker.ready);
@@ -2908,7 +2920,7 @@ await test('after a failed download, Try again starts Python', async () => {
 });
 
 await test('offline: after one visit, pages and Python work without a connection', async () => {
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const ctx = await newContext({ viewport: { width: 1280, height: 900 } });
   const page = await ctx.newPage();
   await page.goto(BASE + 'playground/');
   await lessonReady(page);
@@ -3071,7 +3083,7 @@ for (const mode of ['in the sandboxed frame', 'in a browser that cannot start a 
   const framed = mode === 'in the sandboxed frame';
   await test(`other people's programs: a hostile shared program ${mode} reaches no network and no saved data, and nothing of it stays for the pygame program run next`, async () => {
     const out = await listener();
-    const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    const ctx = await newContext({ viewport: { width: 1280, height: 900 } });
     if (!framed) await noFrame(ctx);
     const page = await ctx.newPage();
     // pygame's wheel saved first, so that nothing changes in the caches later on.
@@ -3213,7 +3225,7 @@ await test("other people's programs: a shared pygame program's window says so ne
 });
 
 await test("other people's programs: caches that an earlier version of the site could have had changed are deleted unread, and a changed copy of Python is downloaded again", async () => {
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const ctx = await newContext({ viewport: { width: 1280, height: 900 } });
   const page = await ctx.newPage();
   await page.goto(BASE + 'settings/?nosw');
   const main = await page.locator('script[type=module][src]').first().getAttribute('src');
@@ -3714,6 +3726,423 @@ await test('a big test: a slow solution passes the other tests and gets the note
   expect((await check(page)).includes('All tests passed'), 'the model solution passes');
   expect(errors.length === 0, errors.join('\n'));
   await ctx.close();
+});
+
+console.log('Before the first run');
+// These browsers start without the saved answer to "Before you run code" (src/lib/agree.ts), which every
+// other test's browser has (newContext, above).
+/** A new browser that hasn't agreed, whose pages count the programs they hand to Python's worker. */
+async function notAgreed(opts = {}, st = null) {
+  const r = await newPage({ agreed: false, ...opts });
+  if (st) await startWith(r.ctx, st);
+  await countPrograms(r.ctx);
+  return r;
+}
+const countPrograms = (ctx) =>
+  ctx.addInitScript(() => {
+    if (self !== top) return;
+    window.__programs = 0;
+    for (const proto of [MessagePort.prototype, Worker.prototype]) {
+      const post = proto.postMessage;
+      proto.postMessage = function (m, ...rest) {
+        if ((m?.data ?? m)?.type === 'run') window.__programs++;
+        return post.call(this, m, ...rest);
+      };
+    }
+  });
+const programsSent = (page) => page.evaluate(() => window.__programs);
+const agreedSaved = (page) => page.evaluate((k) => JSON.parse(localStorage.getItem(k)), AGREED_KEY);
+const question = (page) => page.locator('dialog.agree');
+/** The question is on the page, once, with the focus on its title when it has just opened, and nothing has started: no program sent, nothing that says it runs. */
+async function asked(page, label, { justOpened = true } = {}) {
+  await question(page).waitFor();
+  await page.waitForTimeout(150);
+  const st = await page.evaluate(() => ({ dialogs: document.querySelectorAll('dialog').length, modal: !!document.querySelector('dialog.agree:modal'), focus: document.activeElement?.id, busy: document.querySelectorAll('#main [aria-busy="true"]').length, main: document.getElementById('main').innerText }));
+  expect(st.dialogs === 1 && st.modal && (!justOpened || st.focus === 'agree-h'), `${label}: ${JSON.stringify({ ...st, main: '' })}`);
+  expect(st.busy === 0 && !/Running…|Checking…|Starting Python…|Loading Python/.test(st.main), `${label}: the page says something runs: ${st.main}`);
+  expect((await programsSent(page)) === 0, `${label}: a program was sent to Python before "I agree"`);
+}
+/** Closes the question without agreeing; nothing ran, and nothing is saved. */
+async function decline(page, label, how = 'Not now') {
+  if (how === 'Escape') await page.keyboard.press('Escape');
+  else await question(page).getByRole('button', { name: how, exact: true }).click();
+  await question(page).waitFor({ state: 'detached' });
+  await page.waitForTimeout(400);
+  expect((await programsSent(page)) === 0, `${label}, ${how}: a program ran`);
+  expect((await agreedSaved(page)) === null, `${label}, ${how}: an answer was saved`);
+}
+const agree = (page) => question(page).getByRole('button', { name: 'I agree', exact: true }).click();
+/** Checks (or runs) finished so far. */
+const checksDone = (page) => page.locator('.workbench').getAttribute('data-checks').then(Number);
+const checked = (page, n) => page.waitForFunction((k) => Number(document.querySelector('.workbench')?.getAttribute('data-checks')) >= k, n, { timeout: 120_000 });
+/** The question as it should be: its words, its link, its look in both themes and on a narrow phone, and its buttons' size. */
+async function questionLooks(page, label) {
+  const box = question(page);
+  const text = (await box.innerText()).replace(/\s+/g, ' ');
+  for (const line of [
+    'Before you run code',
+    'You are responsible for the code you run and for what it does.',
+    "Don't use Python Arena to attack, harm or deceive anyone, or to break the law.",
+    "Python Arena comes without warranty, and its author's liability is limited as far as the law allows.",
+    'By choosing "I agree", you accept the Terms',
+  ]) expect(text.includes(line), `${label}: "${line}" isn't in: ${text}`);
+  expect((await page.getByRole('dialog', { name: 'Before you run code' }).count()) === 1, `${label}: the dialog has its name`);
+  const link = box.getByRole('link');
+  expect((await link.getAttribute('href')) === `${BASE_PATH}terms/` && (await link.getAttribute('target')) === '_blank', `${label}: the Terms open in a new tab`);
+  const view = page.viewportSize();
+  for (const width of [view.width, 320]) {
+    await page.setViewportSize({ width, height: view.height });
+    await bothThemes(page, `${label}: the question at ${width} px`);
+    await noOverflow(page, `${label}: the question at ${width} px`);
+    const fits = await box.evaluate((d) => {
+      const r = d.getBoundingClientRect();
+      const small = [...d.querySelectorAll('a, button')].map((e) => e.getBoundingClientRect()).filter((b) => b.width < 24 || b.height < 24);
+      return { ok: r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight && d.scrollWidth <= d.clientWidth && !small.length, box: [r.left, r.top, r.right, r.bottom], small: small.length };
+    });
+    expect(fits.ok, `${label} at ${width} px: ${JSON.stringify(fits)}`);
+    await shot(page, `agree-${width}`);
+  }
+  await page.setViewportSize(view);
+}
+
+await test('before the first run: a lesson\'s Check and Ctrl+Enter ask first; "Not now" and Escape leave no mark on tries or progress; "I agree" checks at once, without a second click; a reload doesn\'t ask again; reading, answering "What does it print?" and opening pages never ask', async () => {
+  const { ctx, page, errors } = await notAgreed();
+  for (const path of ['', firstPath, 'playground/', 'deathmatch/', 'terms/']) {
+    await page.goto(BASE + path);
+    await page.locator('#main h1').first().waitFor();
+    await page.waitForTimeout(200);
+    expect((await page.locator('dialog').count()) === 0, `/${path} asks when it opens`);
+  }
+  await page.goto(BASE + lessonPath(PREDICT_STEP));
+  await page.locator('.workbench input').first().fill('something');
+  await page.click('#check');
+  await page.waitForTimeout(300);
+  expect((await page.locator('dialog').count()) === 0, 'an answer the page checks by itself asks');
+
+  await openChallenge(page, INPUT_CHALLENGE);
+  const { step, index, ex } = INPUT_CHALLENGE;
+  await setCode(page, ex.solution);
+  const progressNow = () => page.evaluate(([k, id, i]) => JSON.parse(localStorage.getItem(k)).steps[id].challenges[i], [KEY, step.id, index]);
+  await page.waitForTimeout(300);
+  const before = JSON.stringify(await progressNow());
+  await page.click('#check');
+  await asked(page, 'Check');
+  await questionLooks(page, 'Check');
+  await decline(page, 'Check');
+  expect(await page.evaluate(() => document.activeElement?.id === 'check'), 'the focus is back on Check');
+  // Ctrl+Enter in the editor, and Escape.
+  await page.click('.cm-content');
+  await page.keyboard.press('ControlOrMeta+Enter');
+  await asked(page, 'Ctrl+Enter');
+  await decline(page, 'Ctrl+Enter', 'Escape');
+  expect(await page.evaluate(() => !!document.activeElement?.closest('.cm-editor')), 'the focus is back in the editor');
+  // The input box's Run.
+  await page.getByRole('button', { name: 'Run with my input' }).click();
+  await page.locator('.freerun').getByRole('button', { name: 'Run', exact: true }).click();
+  await asked(page, 'Run with my input');
+  await decline(page, 'Run with my input');
+  expect(JSON.stringify(await progressNow()) === before && !JSON.parse(before).attempts, `something was counted: ${before} became ${JSON.stringify(await progressNow())}`);
+  expect((await checksDone(page)) === 0 && (await page.locator('.results, .banner-fail').count()) === 0, 'a result or an error is shown');
+  // "I agree": the check that was asked for.
+  await page.click('#check');
+  await asked(page, 'Check again');
+  const t = Date.now();
+  await agree(page);
+  await checked(page, 1);
+  expect((await page.locator('.workbench').innerText()).includes('All tests passed'), await page.locator('.workbench').innerText());
+  // The page saves a moment after a change.
+  await page.waitForTimeout(400);
+  expect((await programsSent(page)) === 1 && (await progressNow()).attempts === 1, `${await programsSent(page)} runs, ${(await progressNow()).attempts} tries`);
+  const answer = await agreedSaved(page);
+  expect(Object.keys(answer).sort().join() === 'date,version' && answer.version === TERMS_VERSION && Math.abs(Date.parse(answer.date) - t) < 60_000, JSON.stringify(answer));
+  expect(!JSON.stringify(await page.evaluate((k) => localStorage.getItem(k), KEY)).includes(answer.date), 'the answer is in the progress');
+  // Kept after a reload.
+  await openChallenge(page, INPUT_CHALLENGE);
+  expect((await check(page)).includes('All tests passed') && (await page.locator('dialog').count()) === 0, 'asked again after a reload');
+  expect(errors.length === 0, errors.join('\n'));
+  await ctx.close();
+});
+
+await test('before the first run: a shared program in the Playground asks; two quick clicks give one question and one run; the second click of a double-click never answers it; with the keyboard only', async () => {
+  const { ctx, page, errors } = await notAgreed();
+  await page.goto(shareLink('print("from a link", input())\n', 'Ada\n'));
+  await page.locator('.shared-notice').waitFor();
+  await lessonReady(page);
+  await page.click('#check');
+  await asked(page, 'a shared program');
+  await decline(page, 'a shared program');
+  expect((await page.locator('.shared-notice').count()) === 1 && (await page.locator('.results').count()) === 0 && (await checksDone(page)) === 0, 'the page is as it was');
+  // Back while the question is open: the program it was about is gone.
+  await page.click('#check');
+  await asked(page, 'before Back');
+  await page.evaluate((h) => (location.hash = h), new URL(shareLink('print("another")\n')).hash);
+  await question(page).waitFor({ state: 'detached' });
+  await page.waitForFunction(() => document.querySelector('.cm-editor').arenaText().includes('another'));
+  expect((await programsSent(page)) === 0 && (await agreedSaved(page)) === null, 'another link in the address bar cancels the run');
+  await page.goBack();
+  await page.waitForFunction(() => document.querySelector('.cm-editor').arenaText().includes('from a link'));
+  // Two clicks before the page can draw anything.
+  await page.evaluate(() => {
+    document.getElementById('check').click();
+    document.getElementById('check').click();
+  });
+  await asked(page, 'two clicks');
+  // A second click that lands on "I agree" as the question appears doesn't answer it.
+  const spot = await question(page).getByRole('button', { name: 'I agree' }).boundingBox();
+  await page.mouse.move(spot.x + spot.width / 2, spot.y + spot.height / 2);
+  await page.mouse.down({ clickCount: 2 });
+  await page.mouse.up({ clickCount: 2 });
+  await asked(page, 'the second click of a double-click', { justOpened: false });
+  await agree(page);
+  await checked(page, 1);
+  await page.waitForTimeout(500);
+  expect((await programsSent(page)) === 1 && (await checksDone(page)) === 1, `${await programsSent(page)} runs`);
+  expect((await page.locator('.results').innerText()).includes('from a link Ada'), await page.locator('.results').innerText());
+  expect(errors.length === 0, errors.join('\n'));
+  await ctx.close();
+
+  // The keyboard only: from Run into the question, through it, and out again.
+  const kb = await notAgreed();
+  await kb.page.goto(BASE + 'playground/');
+  await lessonReady(kb.page);
+  await kb.page.locator('#check').focus();
+  await kb.page.keyboard.press('Enter');
+  await asked(kb.page, 'Enter on Run');
+  const onto = () => kb.page.evaluate(() => (document.activeElement?.closest('dialog') ? document.activeElement.textContent : `outside: ${document.activeElement?.tagName}`));
+  const stops = [];
+  for (let i = 0; i < 3; i++) {
+    await kb.page.keyboard.press('Tab');
+    stops.push(await onto());
+    expect(await kb.page.evaluate(() => getComputedStyle(document.activeElement).outlineStyle !== 'none'), `no visible focus on ${stops.at(-1)}`);
+  }
+  expect(stops.join() === 'Terms (opens in a new tab),I agree,Not now', `Tab goes to ${stops}`);
+  await kb.page.keyboard.press('Enter');
+  await question(kb.page).waitFor({ state: 'detached' });
+  expect((await programsSent(kb.page)) === 0 && (await kb.page.evaluate(() => document.activeElement?.id)) === 'check', '"Not now" with Enter');
+  await kb.page.keyboard.press('Enter');
+  await asked(kb.page, 'Enter on Run again');
+  await kb.page.keyboard.press('Tab');
+  await kb.page.keyboard.press('Tab');
+  await kb.page.keyboard.press('Space');
+  await checked(kb.page, 1);
+  expect((await kb.page.locator('.results').innerText()).includes('Hello, Ada!'), 'ran after "I agree" with the space bar');
+  expect(kb.errors.length === 0, kb.errors.join('\n'));
+  await kb.ctx.close();
+});
+
+await test('before the first run: pygame windows ask too (the Playground\'s, a challenge\'s, a lesson example\'s Play); typing "import pygame" next to an open input box starts nothing by itself', async () => {
+  const { ctx, page, errors } = await notAgreed();
+  await page.goto(BASE + 'playground/');
+  await lessonReady(page);
+  await setCode(page, PG_MOVER);
+  await page.click('#check');
+  await asked(page, 'a pygame program');
+  await decline(page, 'a pygame program', 'Escape');
+  expect((await page.locator('.pg-panel').count()) === 0, 'a window opened');
+  // A challenge whose input box is open when its program becomes a pygame one: the window waits for its button.
+  await openChallenge(page, INPUT_CHALLENGE);
+  await page.getByRole('button', { name: 'Run with my input' }).click();
+  await setCode(page, PG_MOVER.replace('robot = pygame.image.load("robot.png")', 'robot = pygame.Surface((20, 20))'));
+  const panel = page.locator('.freerun .pg-panel');
+  await panel.waitFor({ timeout: ENGINE_TIMEOUT });
+  await page.waitForTimeout(500);
+  expect((await page.locator('dialog').count()) === 0 && (await programsSent(page)) === 0, 'typing asked or ran something');
+  await panel.getByRole('button', { name: 'Run the window' }).click();
+  await asked(page, "the window's own button");
+  await decline(page, "the window's own button");
+  await page.getByRole('button', { name: 'Run it again' }).click();
+  await asked(page, 'Run it again');
+  await decline(page, 'Run it again');
+  expect((await panel.getByRole('button', { name: 'Run the window' }).count()) === 1, 'the window still waits for its button');
+  if (SHOT_STEP) {
+    await page.goto(BASE + `learn/${SHOT_STEP.moduleId}/${SHOT_STEP.step.slug}/`);
+    const figure = page.locator('article.step-text .pg-shot').first();
+    await figure.getByRole('button', { name: 'Play this example' }).click();
+    await asked(page, 'Play this example');
+    await decline(page, 'Play this example');
+    expect((await figure.getByRole('button', { name: 'Play this example' }).count()) === 1 && (await page.locator('.pg-panel').count()) === 0, 'the example is still a picture');
+  }
+  if (WINDOW_CHALLENGE) {
+    await openChallenge(page, WINDOW_CHALLENGE);
+    await page.getByRole('button', { name: 'Run the window' }).click();
+    await asked(page, 'Run the window');
+    await decline(page, 'Run the window');
+    expect((await page.locator('.pg-panel').count()) === 0, 'a window opened');
+    await page.getByRole('button', { name: 'Run the window' }).click();
+    await asked(page, 'Run the window again');
+    await agree(page);
+    // One click is enough, and the runs that keep the window going don't ask.
+    await panelReaches(page.locator('.pg-panel'), { frames: 60 }, ENGINE_TIMEOUT);
+    expect((await page.locator('dialog').count()) === 0, 'the window asked again');
+  }
+  expect(errors.length === 0, errors.join('\n'));
+  await ctx.close();
+});
+
+await test('before the first run: Deathmatch\'s quick reps never ask; its boss rep asks before it is a shot, keeps the run and its clock, and "I agree" fires; the daily challenge and the placement quiz never ask', async () => {
+  const { ctx, page, errors } = await notAgreed({}, practiceState({ settings: { unlockAll: true, boss: true, topicsOff: [...new Set(DRILLS.drills.map((d) => d.topic))].filter((t) => t !== FIRST_MODULE.id) } }));
+  await page.goto(BASE + 'daily/');
+  await page.locator('.rep').waitFor();
+  await answerRep(page, true);
+  await page.locator('.death').waitFor();
+  await page.goto(BASE + 'placement/');
+  await page.click('text=Start the quiz');
+  await page.locator('.rep').waitFor();
+  await answerRep(page, true);
+  await page.goto(BASE + 'deathmatch/');
+  await page.locator('.lobby .modes').waitFor();
+  await page.locator('.mode:has(.mode-name:text-is("Casual"))').click();
+  for (let i = 1; i <= 7; i++) {
+    await page.locator('.rep').waitFor();
+    await answerRep(page, true);
+    await page.waitForFunction((n) => document.querySelector('.hud-n')?.textContent === String(n), i);
+  }
+  expect((await page.locator('dialog').count()) === 0, 'a quick rep asked');
+  await page.locator('.rep-boss').waitFor();
+  const at = Date.now();
+  await lessonReady(page);
+  await page.waitForTimeout(400);
+  const stats = () => page.evaluate((k) => JSON.stringify([JSON.parse(localStorage.getItem(k)).dm, JSON.parse(localStorage.getItem(k)).drills]), KEY);
+  const before = await stats();
+  let waited = 0;
+  for (const how of ['Not now', 'Escape']) {
+    const t = Date.now();
+    await page.click('#check');
+    await asked(page, `a boss rep, ${how}`);
+    await page.waitForTimeout(2000);
+    waited += Date.now() - t;
+    await decline(page, 'a boss rep', how);
+    expect((await page.locator('.rep-boss').count()) === 1 && (await page.locator('.boss-banner').innerText()).includes('3 shots left') && (await page.locator('.hud-n').innerText()) === '7' && (await page.locator('.hud .life-lost').count()) === 0, `after ${how}: ${await page.locator('.dm').innerText()}`);
+  }
+  expect((await stats()) === before, 'the stats changed');
+  // Enter on the page behind doesn't reach it: the keys are the question's.
+  const boss = drillById.get(await page.locator('.rep').getAttribute('data-drill'));
+  await setCode(page, boss.exercise.solution);
+  await page.keyboard.press('ControlOrMeta+Enter');
+  await asked(page, 'a boss rep, Ctrl+Enter');
+  await question(page).locator('li').first().click();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('r');
+  await asked(page, 'a boss rep, keys', { justOpened: false });
+  await agree(page);
+  await page.waitForFunction(() => document.querySelector('.hud-n')?.textContent === '8', null, { timeout: ENGINE_TIMEOUT });
+  // The rep's time leaves out the time the question was open.
+  const seconds = parseFloat(await page.locator('.kf .kf-time').first().innerText());
+  expect(seconds <= (Date.now() - at - waited + 300) / 1000, `the rep's time is ${seconds} s, ${((Date.now() - at) / 1000).toFixed(1)} s with ${(waited / 1000).toFixed(1)} s of questions`);
+  expect(errors.length === 0, errors.join('\n'));
+  await ctx.close();
+});
+
+await test('before the first run: a project\'s milestone asks, "Not now" leaves it as it was, and "I agree" checks it; the answer is in no transfer link or progress file', async () => {
+  const p = PROJECTS[0];
+  if (!p) return;
+  const { ctx, page, errors } = await notAgreed();
+  await page.goto(BASE + `projects/${p.id}/`);
+  await page.locator('#main h1', { hasText: p.title }).waitFor();
+  await lessonReady(page);
+  await page.click('#check');
+  await asked(page, 'a milestone');
+  await decline(page, 'a milestone');
+  expect(!(await saved(page))?.projects?.[p.id]?.milestones?.[p.milestones[0].id]?.attempts, 'a try was counted');
+  await page.click('#check');
+  await asked(page, 'a milestone again');
+  await agree(page);
+  await checked(page, 1);
+  await page.waitForTimeout(300);
+  expect((await saved(page)).projects[p.id].milestones[p.milestones[0].id].attempts === 1, 'one try');
+  const { date } = await agreedSaved(page);
+  const link = await makeLink(page, true);
+  const carried = JSON.stringify(await decodeTransfer(new URL(link).hash));
+  expect(carried.includes(p.id) && !carried.includes(date) && !/agree/i.test(carried.replaceAll(/"code":"(?:[^"\\]|\\.)*"/g, '')), `the transfer link carries the answer: ${carried.slice(0, 500)}`);
+  // Another browser that takes the link in is asked itself.
+  const other = await notAgreed();
+  await other.page.goto(link);
+  await other.page.locator('.import-review').waitFor();
+  await other.page.click('button:has-text("Merge into my progress")');
+  await other.page.locator('.transfer-done').waitFor();
+  expect((await agreedSaved(other.page)) === null, 'the answer came with the link');
+  await other.ctx.close();
+  // "Delete all progress" isn't about the terms: the answer stays.
+  page.once('dialog', (d) => d.accept());
+  await page.goto(BASE + 'settings/');
+  await page.click('text=Delete all progress');
+  await page.locator('text=All progress and saved code on this device were deleted.').waitFor();
+  expect((await agreedSaved(page))?.date === date, 'the answer went with the progress');
+  expect(errors.length === 0, errors.join('\n'));
+  await ctx.close();
+});
+
+await test('before the first run: offline; with storage blocked the answer lasts until the page closes; a damaged or older answer asks again; an answer in another tab counts here', async () => {
+  // Offline, after one visit.
+  const ctx = await newContext({ agreed: false, viewport: { width: 1280, height: 900 } });
+  await countPrograms(ctx);
+  const page = await ctx.newPage();
+  await page.goto(BASE + 'playground/');
+  await lessonReady(page);
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await page.reload();
+  await lessonReady(page);
+  await ctx.setOffline(true);
+  await page.reload();
+  await lessonReady(page);
+  await page.click('#check');
+  await asked(page, 'offline');
+  await agree(page);
+  await checked(page, 1);
+  expect((await page.locator('.results').innerText()).includes('Hello, Ada!'), 'ran offline');
+  // Answers that don't count: another shape, and an older version.
+  await ctx.setOffline(false);
+  for (const bad of ['{"version":', '"yes"', '{"version":1}', JSON.stringify({ version: 0, date: '2026-01-01T00:00:00.000Z' })]) {
+    await page.evaluate(([k, v]) => localStorage.setItem(k, v), [AGREED_KEY, bad]);
+    await page.reload();
+    await lessonReady(page);
+    await page.click('#check');
+    await question(page).waitFor();
+    await page.keyboard.press('Escape');
+    await question(page).waitFor({ state: 'detached' });
+    expect((await programsSent(page)) === 0, `ran with ${bad}`);
+  }
+  // Two tabs, both asking: agreeing in one counts in the other from its next run on.
+  const tab = await ctx.newPage();
+  await tab.goto(BASE + 'playground/');
+  await lessonReady(tab);
+  await tab.click('#check');
+  await asked(tab, 'the second tab');
+  await page.bringToFront();
+  await page.click('#check');
+  await agree(page);
+  await checked(page, 1);
+  expect((await programsSent(tab)) === 0 && (await question(tab).count()) === 1, 'the second tab ran by itself');
+  await tab.bringToFront();
+  await question(tab).getByRole('button', { name: 'Not now' }).click();
+  await tab.click('#check');
+  await checked(tab, 1);
+  expect((await programsSent(tab)) === 1 && (await tab.locator('dialog').count()) === 0, 'the second tab ran once, without asking');
+  await ctx.close();
+
+  // Storage blocked: remembered while the page is open, asked again after a reload.
+  const b = await notAgreed();
+  await b.ctx.addInitScript(() => self === top && Object.defineProperty(window, 'localStorage', { get: () => { throw new DOMException('blocked', 'SecurityError'); } }));
+  await b.page.goto(BASE + 'playground/');
+  await lessonReady(b.page);
+  await b.page.click('#check');
+  await asked(b.page, 'storage blocked');
+  await agree(b.page);
+  await checked(b.page, 1);
+  await b.page.click('#check');
+  await checked(b.page, 2);
+  await b.page.click('footer a:has-text("All modules")');
+  await b.page.locator('#main h1', { hasText: 'The course' }).waitFor();
+  await b.page.click('footer a:has-text("Playground")');
+  await b.page.locator('#check').click();
+  await checked(b.page, 1);
+  expect((await b.page.locator('dialog').count()) === 0, 'asked again on the same visit');
+  await b.page.reload();
+  await lessonReady(b.page);
+  await b.page.click('#check');
+  await asked(b.page, 'storage blocked, after a reload');
+  expect(b.errors.length === 0, b.errors.join('\n'));
+  await b.ctx.close();
 });
 
 for (const width of [360, 390]) {

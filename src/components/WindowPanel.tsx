@@ -13,6 +13,7 @@ import { Pause, Play, RotateCcw, FastForward } from "lucide-react";
 import { runPython, type RunResult, type SourceFile, type WindowEvent, type WindowFrame } from "../engine/client";
 import { describeRun } from "../grader/grade";
 import { assetFiles } from "../grader/assets";
+import { NotAgreed, askToAgree, hasAgreed } from "../lib/agree";
 import { useEngineStatus } from "./Engine";
 import { keyLabel } from "./window-blocks";
 
@@ -62,7 +63,7 @@ export type WindowPanelProps = {
   start?: { frames: number; events: WindowEvent[] };
   /** The learner can press keys, click and ask for more frames (a lesson example only plays). */
   interactive?: boolean;
-  /** Starts at once (a lesson example's Play). */
+  /** Starts at once (a lesson example's Play), if the terms were accepted: otherwise its button asks. */
   autoStart?: boolean;
   /** Keeps asking for more frames while the program runs (a lesson example plays its own frames, then waits). */
   live?: boolean;
@@ -183,6 +184,13 @@ export default function WindowPanel({ files, assets, given, stdin = "", start, i
         if (win) setHave(win.frames);
         if (!win || win.ended === "program" || r.exitCode !== 0 || r.timedOut) s.live = false;
       })().catch((e: unknown) => {
+        if (e instanceof NotAgreed) {
+          // Nothing ran: back to the button that starts it.
+          s.live = false;
+          setPlaying(false);
+          setStarted(false);
+          return;
+        }
         // Only the images can fail here (runPython reports its own failures in its result): offline
         // before they were kept, or a failed request. Nothing ran, so the panel says why.
         if (session.current.generation !== generation) return;
@@ -223,9 +231,14 @@ export default function WindowPanel({ files, assets, given, stdin = "", start, i
   }, [files, stdin, start, interactive, live, runFrom]);
 
   useEffect(() => {
-    if (autoStart) begin();
+    if (autoStart && hasAgreed()) begin();
     // Only when the panel first appears.
   }, []);
+
+  /** Run the window, and Start over: the first run asks about the terms before anything starts. */
+  const press = async () => {
+    if (await askToAgree()) begin();
+  };
 
   /** More frames: the program runs on from where it is. */
   const more = useCallback(
@@ -338,7 +351,7 @@ export default function WindowPanel({ files, assets, given, stdin = "", start, i
         <div className="pg-screen">
           {!started ? (
             <div className="pg-idle">
-              <button type="button" className="btn btn-primary" onClick={begin}>
+              <button type="button" className="btn btn-primary" onClick={press}>
                 <Play className="icon" aria-hidden="true" /> Run the window
               </button>
             </div>
@@ -390,7 +403,7 @@ export default function WindowPanel({ files, assets, given, stdin = "", start, i
               <FastForward className="icon" aria-hidden="true" /> {STEP} more frames
             </button>
           )}
-          <button type="button" className="btn btn-ghost" onClick={begin}>
+          <button type="button" className="btn btn-ghost" onClick={press}>
             <RotateCcw className="icon" aria-hidden="true" /> Start over
           </button>
           <label className="pg-scrub">

@@ -7,6 +7,9 @@
 // data (src/engine/runner.ts), the page fetches Python's files for it (src/engine/files.ts), checks
 // everything it says (src/engine/messages.ts), and never lets work that comes after a shared program
 // run in the same worker (RunOptions.shared).
+//
+// No program runs before the visitor accepted the terms: runPython, which every run goes through, asks
+// first (src/lib/agree.ts). Downloading and starting Python runs nobody's program, so it doesn't ask.
 import { engineFiles, packageFile } from "./files";
 import { CACHE_PREFIX, OLD_CACHE_PREFIX, downloadSize, engineManifest } from "./manifest";
 import { MAX_TEXT, readMessage, type WorkerMessage } from "./messages";
@@ -14,6 +17,7 @@ import { startRunner, type Runner } from "./runner";
 import { engineSupported } from "./support";
 import type { EngineStatus, RunInput, RunResult, SourceFile, WindowFrame } from "./types";
 import { DEFAULT_TIME_LIMIT_MS } from "../grader/limits";
+import { NotAgreed, askToAgree } from "../lib/agree";
 
 export type { EngineStatus, RunInput, RunResult, SourceFile, WindowEvent, WindowFrame, WindowResult, WindowSpec } from "./types";
 export { engineSupported } from "./support";
@@ -320,9 +324,11 @@ let queue: Promise<unknown> = Promise.resolve();
 
 /**
  * Run a program once per input (in order), killing any case that runs past timeLimitMs. `main` is
- * the file Python starts (main.py); the other files are modules it can import.
+ * the file Python starts (main.py); the other files are modules it can import. Rejects with NotAgreed,
+ * having run nothing, when the visitor is asked to accept the terms and doesn't.
  */
-export function runPython(files: SourceFile[], inputs: RunInput[], opts: RunOptions = {}): Promise<RunResult[]> {
+export async function runPython(files: SourceFile[], inputs: RunInput[], opts: RunOptions = {}): Promise<RunResult[]> {
+  if (!(await askToAgree())) throw new NotAgreed();
   const shared = opts.shared ?? (files.some((f) => USES_JS.test(f.text)) ? "uses js" : null);
   const job = queue.then(async () => {
     if (current?.sharedBy && current.sharedBy !== shared) dropShared();

@@ -236,6 +236,7 @@ export function windowNote(want: ExpectedWindow, got: WindowResult | null | unde
   return "The window's last frame isn't what it should be: compare your window with the expected one, and their drawing as text, below.";
 }
 
+/** Runs a challenge's tests and says how they went. Rejects with NotAgreed when the visitor doesn't accept the terms (runPython). */
 export async function grade(ex: Exercise, code: string): Promise<GradeResult> {
   const own = splitFiles(code) as SourceFile[];
   const ruleProblems = checkRules(code, ex.require, ex.forbid) as string[];
@@ -315,7 +316,7 @@ export type FreeRun = {
 /** A file a free run created or changed: its text, or its bytes when it isn't text. */
 export type WrittenFile = { name: string; text?: string; bytes?: Uint8Array };
 
-/** Run with the learner's own input (and any files the program reads), no grading. `shared` names a program someone else wrote (src/engine/client.ts). */
+/** Run with the learner's own input (and any files the program reads), no grading. `shared` names a program someone else wrote (src/engine/client.ts). Rejects with NotAgreed, as grade does. */
 export async function runOnly(code: string, stdin: string, givenFiles?: Record<string, string>, options: { args?: string[]; shared?: string | null } = {}): Promise<FreeRun> {
   const own = splitFiles(code) as SourceFile[];
   const base = { diagnostics: [] as FriendlyDiagnostic[], errorOutput: "", multiFile: own.length > 1 };
