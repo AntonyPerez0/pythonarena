@@ -17,6 +17,11 @@ test("the page has its date, its sections, and the ids that are linked to", () =
   for (const id of ["rules", "report", "privacy"]) assert.ok(htmlIds(html).has(id), id);
 });
 
+test("the page says that the site asks before the first run, and that the answer is saved", () => {
+  assert.ok(html.includes("By using it you agree to these terms. Before your first run of code here, the site also asks you to accept them. If you don't agree with them, please don't use the site."));
+  assert.ok(html.includes("the code you write and whether you accepted the terms, and when, are saved in this browser's storage only."));
+});
+
 test("every link goes to an allowed host or a page of the site, under its base path, or to the contact address, the only one on it", () => {
   for (const { href } of htmlLinks(termsHtml("/copy/"))) {
     if (href.startsWith("mailto:")) assert.equal(href, CONTACT_URL);
