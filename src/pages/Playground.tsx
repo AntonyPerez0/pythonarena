@@ -8,6 +8,7 @@ import { DownloadCard, ENGINE_INTENT, EngineErrorCard, UnsupportedCard, useEngin
 import { engineSupported } from "../engine/client";
 import { PYGAME_IMPORT } from "../engine/pygame-import";
 import { runOnly, type FreeRun } from "../grader/grade";
+import { NotAgreed, askToAgree } from "../lib/agree";
 import { decodeShare, encodeShare } from "../lib/share";
 import { reportProgramUrl } from "../lib/site";
 import { useTitle } from "../lib/title";
@@ -158,6 +159,10 @@ export default function Playground() {
   };
 
   const run = useCallback(async () => {
+    const g = generation.current;
+    // The first run asks about the terms, before anything on the page changes. A share link that opened
+    // meanwhile put another program in the editor: this run was of the one before.
+    if (!(await askToAgree()) || g !== generation.current) return;
     if (PYGAME_IMPORT.test(code)) {
       setResult(null);
       setWindowCode(code);
@@ -172,7 +177,6 @@ export default function Playground() {
     setBusy(true);
     setStatus("");
     setLive("Running your program.");
-    const g = generation.current;
     try {
       const r = await runOnly(code, stdin, undefined, { shared: from });
       // Example, a share link or "Back to my program" while it ran: this result is the old program's.
@@ -180,6 +184,9 @@ export default function Playground() {
       setResult(r);
       setRuns((n) => n + 1);
       setLive(announce(r));
+    } catch (e) {
+      if (!(e instanceof NotAgreed)) throw e;
+      setLive("");
     } finally {
       busyRef.current = false;
       setBusy(false);

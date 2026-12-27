@@ -576,6 +576,15 @@ a.arena-item:hover { background: var(--tint); text-decoration: none; }
 .inline-check input { flex: none; accent-color: var(--accent); width: 1.1rem; height: 1.1rem; }
 .steps-ol { padding-left: 1.3rem; }
 .bad { color: var(--bad); }
+/* The question before the first run of code (src/components/AgreeDialog.tsx). */
+.agree { width: min(32rem, calc(100vw - 1.5rem)); max-width: none; max-height: calc(100vh - 1.5rem); max-height: calc(100dvh - 1.5rem); margin: auto; padding: 1.35rem 1.5rem; overflow-y: auto; overscroll-behavior: contain; color: var(--text); background: var(--panel); border: 1px solid var(--line-strong); border-radius: var(--radius); box-shadow: var(--shadow-lg); }
+.agree::backdrop { background: rgb(0 0 0 / 0.6); }
+.agree h2 { margin-bottom: 0.75rem; }
+.agree ul { margin: 0; padding-left: 1.2rem; color: var(--text2); }
+.agree li + li { margin-top: 0.5rem; }
+.agree p { margin: 0.9rem 0 0; color: var(--text2); }
+.agree p a { display: inline-flex; align-items: center; min-height: 24px; text-decoration: underline; text-underline-offset: 3px; }
+.agree .actions { margin: 1.25rem 0 0; }
 .toast { position: fixed; left: 50%; bottom: 1.25rem; transform: translateX(-50%); background: var(--panel2); border: 1px solid var(--line-strong); color: var(--text); padding: 0.7rem 1.1rem; border-radius: 12px; z-index: 60; max-width: min(90vw, 36rem); box-shadow: var(--shadow-lg); }
 label.btn { cursor: pointer; }
 label.btn:focus-within { outline: 2px solid var(--accent2); outline-offset: 2px; }

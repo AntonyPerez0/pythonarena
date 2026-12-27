@@ -270,7 +270,7 @@ function Arena({ drills }: { drills: Drill[] }) {
       </p>
       <div className="dm-grid">
         <div className="dm-main">
-          {phase === "playing" && drill && <Rep key={drill.id + ":" + rep} drill={drill} onAnswer={(g, ok) => answer(rep, g, ok)} />}
+          {phase === "playing" && drill && <Rep key={drill.id + ":" + rep} drill={drill} onAnswer={(g, ok) => answer(rep, g, ok)} onWaited={(ms) => (repStart.current += ms)} />}
           {phase === "review" && lastWrong && (
             <Death drill={lastWrong.drill} given={lastWrong.given} title="Hit! A life lost" sub={`${hp} ${hp === 1 ? "life" : "lives"} left${mode !== "warmup" ? ", and the streak starts again" : ""}.`}>
               <button type="button" className="btn btn-primary" onClick={continueAfterReview}>

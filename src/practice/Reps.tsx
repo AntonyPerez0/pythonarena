@@ -17,9 +17,12 @@ import ReportLink from "../components/ReportLink";
 import { DownloadCard, ENGINE_INTENT, EngineErrorCard, UnsupportedCard, useEngineAutoload, useEngineStatus } from "../components/Engine";
 import { engineSupported } from "../engine/client";
 import { grade, type GradeResult } from "../grader/grade";
+import { NotAgreed, askToAgree } from "../lib/agree";
 import { fillTemplate } from "../grader/assemble.js";
 
 type Answer = (given: string, ok: boolean) => void;
+/** Told how long (ms) a rep waited for the question about the terms, which isn't time spent answering. */
+type Waited = (ms: number) => void;
 
 /** Single-key shortcuts, unless turned off or the learner is typing. */
 function useKeys(handler: (key: string) => void) {
@@ -47,7 +50,7 @@ function InputBlock({ stdin }: { stdin?: string }) {
   );
 }
 
-export function Rep({ drill, onAnswer }: { drill: Drill; onAnswer: Answer }) {
+export function Rep({ drill, onAnswer, onWaited }: { drill: Drill; onAnswer: Answer; onWaited?: Waited }) {
   const box = useRef<HTMLDivElement>(null);
   const typed = drill.type === "predict" || drill.type === "fill" || drill.type === "boss";
   return (
@@ -66,7 +69,7 @@ export function Rep({ drill, onAnswer }: { drill: Drill; onAnswer: Answer }) {
       {drill.type === "bug" && <BugRep drill={drill} onAnswer={onAnswer} />}
       {drill.type === "runs" && <RunsRep drill={drill} onAnswer={onAnswer} />}
       {drill.type === "choice" && <ChoiceRep drill={drill} onAnswer={onAnswer} />}
-      {drill.type === "boss" && <BossRep drill={drill} onAnswer={onAnswer} />}
+      {drill.type === "boss" && <BossRep drill={drill} onAnswer={onAnswer} onWaited={onWaited} />}
       {typed && <SymbolBar container={box} />}
     </div>
   );
@@ -246,7 +249,7 @@ function RunsRep({ drill, onAnswer }: { drill: Drill; onAnswer: Answer }) {
   );
 }
 
-function BossRep({ drill, onAnswer }: { drill: Drill; onAnswer: Answer }) {
+function BossRep({ drill, onAnswer, onWaited }: { drill: Drill; onAnswer: Answer; onWaited?: Waited }) {
   const ex = drill.exercise!;
   const [code, setCode] = useState(ex.seed);
   const [busy, setBusy] = useState(false);
@@ -267,8 +270,13 @@ function BossRep({ drill, onAnswer }: { drill: Drill; onAnswer: Answer }) {
   const fire = async () => {
     if (busyRef.current || unsupported) return;
     busyRef.current = true;
-    setBusy(true);
     try {
+      // The first run asks about the terms: until then it isn't a shot, and the rep's clock stands still.
+      const asked = performance.now();
+      const agreed = await askToAgree();
+      onWaited?.(performance.now() - asked);
+      if (!agreed || !live.current) return;
+      setBusy(true);
       const r = await grade(ex, code);
       if (!live.current) return;
       setResult(r);
@@ -278,6 +286,8 @@ function BossRep({ drill, onAnswer }: { drill: Drill; onAnswer: Answer }) {
         setShots(left);
         if (left <= 0) onAnswer(code, false);
       }
+    } catch (e) {
+      if (!(e instanceof NotAgreed)) throw e;
     } finally {
       busyRef.current = false;
       if (live.current) setBusy(false);

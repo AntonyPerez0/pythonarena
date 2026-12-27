@@ -1,6 +1,7 @@
 import { BrowserRouter, NavLink, Route, Routes, Link, useLocation } from "react-router-dom";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Menu, Moon, Sun, X } from "lucide-react";
+import AgreeDialog from "./components/AgreeDialog";
 import { ArenaFamily, ArenaMenuLinks, ArenaSwitcher } from "./components/Arenas";
 import { BrandMark } from "./components/Brand";
 import { EngineBadge } from "./components/Engine";
@@ -270,6 +271,7 @@ export default function App() {
         </Routes>
       </Main>
       <Footer />
+      <AgreeDialog />
     </BrowserRouter>
   );
 }

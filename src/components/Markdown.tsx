@@ -6,6 +6,7 @@ import { inAppTarget, withBase } from "../lib/site-links";
 import { codeLinesHtml } from "./code-lines";
 import { highlightHtml } from "./highlight";
 import { readOnlyBlockHtml } from "./code-blocks";
+import { askToAgree } from "../lib/agree";
 import { assetHtml, parseShot, windowShotHtml, type WindowShot } from "./window-blocks";
 import { MAIN_FILE, splitFiles } from "../grader/files.js";
 
@@ -131,6 +132,9 @@ export default function Markdown({ text, className = "", top, wrapCode = false }
 function ShotFigure({ shot }: { shot: WindowShot }) {
   const [playing, setPlaying] = useState(false);
   const files = useMemo(() => splitFiles(shot.code) as { path: string; text: string }[], [shot.code]);
+  const play = async () => {
+    if (await askToAgree()) setPlaying(true);
+  };
   if (playing)
     return (
       <div className="pg-shot">
@@ -142,7 +146,7 @@ function ShotFigure({ shot }: { shot: WindowShot }) {
   return (
     <div className="pg-shot">
       <div dangerouslySetInnerHTML={{ __html: windowShotHtml(shot, BASE) }} />
-      <button type="button" className="btn pg-play" onClick={() => setPlaying(true)}>
+      <button type="button" className="btn pg-play" onClick={play}>
         <Play className="icon" aria-hidden="true" /> Play this example
       </button>
     </div>

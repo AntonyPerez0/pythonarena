@@ -4,6 +4,7 @@ import type { Exercise } from "../content/types";
 import { grade, runOnly, type FreeRun, type GradeResult } from "../grader/grade";
 import { blankMatches, fillTemplate, parseTemplate } from "../grader/assemble.js";
 import type { ChallengeProgress } from "../state/store";
+import { NotAgreed, askToAgree } from "../lib/agree";
 import type { ReportInfo } from "../lib/site";
 import FilesEditor from "./FilesEditor";
 import FillCode from "./FillCode";
@@ -90,9 +91,11 @@ export default function Workbench({ ex, progress, onChange, onPass, report }: Pr
   const check = useCallback(async () => {
     if (busyRef.current) return;
     busyRef.current = true;
-    setBusy("check");
-    setFreeRun(null);
     try {
+      // The first run asks about the terms, before anything on the page changes.
+      if (!(await askToAgree())) return;
+      setBusy("check");
+      setFreeRun(null);
       const r = await grade(ex, source);
       setResult(r);
       setChecks((n) => n + 1);
@@ -102,6 +105,8 @@ export default function Workbench({ ex, progress, onChange, onPass, report }: Pr
         boxRef.current?.querySelector(".results")?.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }),
       );
       if (r.status === "pass") onPass({ hintsUsed, sawSolution, code: source });
+    } catch (e) {
+      if (!(e instanceof NotAgreed)) throw e;
     } finally {
       busyRef.current = false;
       setBusy(null);
@@ -111,15 +116,24 @@ export default function Workbench({ ex, progress, onChange, onPass, report }: Pr
   const runFree = async () => {
     if (busyRef.current) return;
     busyRef.current = true;
-    setBusy("run");
     try {
+      if (!(await askToAgree())) return;
+      setBusy("run");
       const r = await runOnly(source, stdin, inputFiles);
       setFreeRun(r);
       setChecks((n) => n + 1);
+    } catch (e) {
+      if (!(e instanceof NotAgreed)) throw e;
     } finally {
       busyRef.current = false;
       setBusy(null);
     }
+  };
+
+  /** Shows or hides the input box, or a pygame program's window, which runs the program as it opens. */
+  const toggleConsole = async () => {
+    if (pygame && !showConsole && !(await askToAgree())) return;
+    setShowConsole(!showConsole);
   };
 
   const reset = () => {
@@ -178,7 +192,7 @@ export default function Workbench({ ex, progress, onChange, onPass, report }: Pr
           )}
         </button>
         {!isFill && (
-          <button type="button" className="btn" aria-expanded={showConsole} onClick={() => setShowConsole(!showConsole)} disabled={unsupported}>
+          <button type="button" className="btn" aria-expanded={showConsole} onClick={toggleConsole} disabled={unsupported}>
             {showConsole ? (pygame ? "Hide the window" : "Hide my input") : pygame ? "Run the window" : "Run with my input"}
           </button>
         )}

@@ -1,11 +1,12 @@
 // The "Terms and privacy" page's text (/terms/): the same in the app (src/pages/Terms.tsx) and in the
 // pre-rendered page (scripts/prerender.mjs), so the two never differ. Change TERMS_UPDATED whenever the
-// text changes.
+// text changes. A change that matters to people raises TERMS_VERSION too (agree.ts), which asks everyone
+// to accept the terms again before their next run.
 import { CONTACT_EMAIL, CONTACT_URL, REPO_URL } from "./site.ts";
 
 export const TERMS_TITLE = "Terms and privacy";
 export const TERMS_LEAD = "The rules for using Python Arena, and what happens to your data.";
-export const TERMS_UPDATED = "26 December 2026";
+export const TERMS_UPDATED = "27 December 2026";
 
 const ext = (href: string, text: string) => `<a href="${href}" target="_blank" rel="noopener noreferrer">${text}<span class="visually-hidden"> (opens in a new tab)</span></a>`;
 
@@ -15,7 +16,7 @@ const email = `<a href="${CONTACT_URL}">${CONTACT_EMAIL}</a>`;
 export function termsHtml(base: string): string {
   const page = (path: string, text: string) => `<a href="${base}${path}">${text}</a>`;
   return `<p>Last updated: ${TERMS_UPDATED}.</p>
-<p>Python Arena is a free learning site run by one person, Antony Perez. By using it you agree to these terms. If you don't agree with them, please don't use the site.</p>
+<p>Python Arena is a free learning site run by one person, Antony Perez. By using it you agree to these terms. Before your first run of code here, the site also asks you to accept them. If you don't agree with them, please don't use the site.</p>
 
 <h2 id="rules">Use it lawfully</h2>
 <p>Python Arena is for learning to program. Don't use it, or links to it, to:</p>
@@ -49,7 +50,7 @@ export function termsHtml(base: string): string {
 <p>These terms don't take away any rights that the licenses of the site's code or lessons give you: ${ext(`${REPO_URL}/blob/main/LICENSE`, "the code's license")} (MIT), ${ext(`${REPO_URL}/blob/main/content/LICENSE`, "the lessons' license")} (CC BY-NC-SA 4.0) and ${ext(`${REPO_URL}/blob/main/THIRD_PARTY_NOTICES.md`, "third-party notices")}.</p>
 
 <h2 id="privacy">Privacy</h2>
-<p>No account, no ads, no analytics. Your progress, your settings and the code you write are saved in this browser's storage only. The site's pages and Python itself are kept in the browser's cache, so they work offline. Deleting this site's data in your browser's settings deletes all of it.</p>
+<p>No account, no ads, no analytics. Your progress, your settings, the code you write and whether you accepted the terms, and when, are saved in this browser's storage only. The site's pages and Python itself are kept in the browser's cache, so they work offline. Deleting this site's data in your browser's settings deletes all of it.</p>
 <p>The site is hosted on GitHub Pages and delivered through Cloudflare. As with any website, they receive your IP address and your browser's name and version when it loads a page, and use them to deliver and protect the site: see ${ext("https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement", "GitHub's")} and ${ext("https://www.cloudflare.com/privacypolicy/", "Cloudflare's")} privacy statements.</p>
 <p>On a challenge or a drill, "Report a problem" opens GitHub with what you were on, your code, your last result and your browser's name and version filled in, so GitHub receives them when you open the link. Elsewhere it opens an empty report. A report you submit there is public: take out anything personal first.</p>
 <p>If you email ${email}, the author receives your address and what you write. Cloudflare forwards the message to the author's inbox. "Report this program", on a program someone shared, starts such an email with the program's link filled in, if the link is short enough. Nothing is sent until you send it.</p>
