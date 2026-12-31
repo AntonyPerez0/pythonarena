@@ -28,6 +28,7 @@ export const ALLOWED_HOSTS = [
   'cpparena.com',
   'javaarena.com',
   'rustarena.app',
+  'embeddedarena.com',
   // Python itself, and the engine that runs it in the browser.
   'docs.python.org',
   'www.python.org',
