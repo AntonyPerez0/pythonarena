@@ -1,6 +1,7 @@
 import { BrowserRouter, NavLink, Route, Routes, Link, useLocation } from "react-router-dom";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Menu, Moon, Sun, X } from "lucide-react";
+import AgreeDialog from "./components/AgreeDialog";
 import { ArenaFamily, ArenaMenuLinks, ArenaSwitcher } from "./components/Arenas";
 import { BrandMark } from "./components/Brand";
 import { EngineBadge } from "./components/Engine";
@@ -9,6 +10,7 @@ import Learn from "./pages/Learn";
 import ModulePage from "./pages/ModulePage";
 import Settings from "./pages/Settings";
 import About from "./pages/About";
+import Terms from "./pages/Terms";
 import Transfer from "./pages/Transfer";
 import Record from "./pages/Record";
 import Projects from "./pages/Projects";
@@ -18,7 +20,7 @@ import { dailyPage, deathmatchPage, interviewPage, placementPage, playgroundPage
 export { loadInterview, loadPlayground, loadPractice, loadProProject, loadProjectPage, loadStepPage, loadTopics } from "./pages/editorPages";
 import { patchSettings } from "./state/store";
 import { useAppearance, useResolvedTheme } from "./lib/appearance";
-import { MOOC_LICENSE_URL, MOOC_URL, REPO_URL } from "./lib/site";
+import { CONTACT_URL, MOOC_LICENSE_URL, MOOC_URL, REPO_URL } from "./lib/site";
 
 /** On navigation: scroll to the top and move keyboard and screen-reader focus to the new page. */
 function RouteChange() {
@@ -115,6 +117,9 @@ function Footer() {
                 <Link to="/about/">About and credits</Link>
               </li>
               <li>
+                <Link to="/terms/">Terms and privacy</Link>
+              </li>
+              <li>
                 <a href={REPO_URL} target="_blank" rel="noopener noreferrer">
                   Source on GitHub{ext}
                 </a>
@@ -123,6 +128,9 @@ function Footer() {
                 <a href={`${REPO_URL}/issues/new`} target="_blank" rel="noopener noreferrer">
                   Report a problem{ext}
                 </a>
+              </li>
+              <li>
+                <a href={CONTACT_URL}>Contact</a>
               </li>
             </ul>
           </div>
@@ -256,12 +264,14 @@ export default function App() {
           <Route path="/placement" element={<placementPage.Route />} />
           <Route path="/settings" element={<Settings />} />
           <Route path="/about" element={<About />} />
+          <Route path="/terms" element={<Terms />} />
           <Route path="/transfer" element={<Transfer />} />
           <Route path="/record" element={<Record />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
       </Main>
       <Footer />
+      <AgreeDialog />
     </BrowserRouter>
   );
 }

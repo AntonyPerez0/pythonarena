@@ -19,7 +19,7 @@ export default function StepPage() {
   const summary = moduleById.get(moduleId);
   const stepSummary = summary?.steps.find((s) => s.slug === stepSlug);
   const { step, waited } = useStep(moduleId, stepSlug);
-  useTitle(summary && stepSummary ? `${stepSummary.title} · ${summary.title}` : "Step not found");
+  useTitle(summary && stepSummary ? stepSummary.title : "Step not found", summary && stepSummary ? summary.title : undefined);
   if (!summary || !stepSummary || step === null) return <NotFound />;
   if (step === undefined || step === "error" || step === "gone") {
     return (
@@ -51,7 +51,6 @@ function StepView({ m, step, takeFocus }: { m: ModuleSummary; step: Step; takeFo
   // The loading heading had focus after a navigation and is gone now: give it to this page's heading.
   useEffect(() => {
     if (takeFocus && (document.activeElement === document.body || !document.activeElement)) h1Ref.current?.focus({ preventScroll: true });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const idx = m.steps.findIndex((st) => st.id === step.id);
   // Fetch the steps next to this one, then the rest of the module, so moving to them is instant.

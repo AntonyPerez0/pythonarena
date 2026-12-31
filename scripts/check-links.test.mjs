@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { checkLinks, externalProblem, htmlLinks, lessonPage, markdownLinks, markdownStrings, resolveInternal } from './check-links.mjs';
+import { checkLinks, emailProblems, externalProblem, htmlLinks, lessonPage, markdownLinks, markdownStrings, resolveInternal } from './check-links.mjs';
 
 const BASE = '/pythonarena/';
 const page = (body, extra = '') => `<!doctype html><html><head><link rel="canonical" href="https://antonyperez0.github.io/pythonarena/${extra}"></head><body><a href="https://github.com/AntonyPerez0/pythonarena">Source</a>${body}</body></html>`;
@@ -112,6 +112,20 @@ test('external links: hosts on the list pass, others and link shorteners fail, i
   assert.match(problems[0], /index\.html: a host not on the list.*example\.com/);
   assert.match(problems[1], /one\.json: a link shortener: https:\/\/bit\.ly\/abc/);
   assert.match(problems[2], /a\.yaml: not https: http:\/\/peps\.python\.org/);
+});
+
+test('email addresses and mailto links must be between email_off comments, which must not split a tag or a link', async () => {
+  const link = '<a href="mailto:contact@pythonarena.org">contact@pythonarena.org</a>';
+  const off = (s) => `<!--email_off-->${s}<!--/email_off-->`;
+  assert.deepEqual(emailProblems(`<p>Email ${off(link)} or ${off('you@example.com')}.</p><script>var a = "a@b.co";</script>`), []);
+  assert.equal(emailProblems(`<p>${link}</p>`).length, 2);
+  assert.equal(emailProblems(`<p>${off(link)} and contact@pythonarena.org</p>`).length, 1);
+  assert.equal(emailProblems('<p><a href="mailto:contact@pythonarena.org">Contact</a></p>').length, 1);
+  assert.match(emailProblems(`<a href="mailto:${off('contact@pythonarena.org')}">x</a>`)[0], /inside a tag/);
+  assert.match(emailProblems('<!--email_off--><a href="mailto:a@b.co">x<!--/email_off--></a>')[0], /out of place/);
+  assert.match(emailProblems('<!--email_off-->a@b.co')[0], /without its end/);
+  const problems = await site({ 'dist/index.html': page('<footer><a href="mailto:contact@pythonarena.org">Contact</a></footer>') });
+  assert.deepEqual(problems, ['index.html: an email address outside email_off comments: <a href="mailto:contact@pythonarena.org">']);
 });
 
 test('markdown links: code blocks and inline code are not links; bare addresses and [text](address) are', () => {

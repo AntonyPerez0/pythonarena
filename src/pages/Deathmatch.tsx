@@ -48,7 +48,6 @@ function Arena({ drills }: { drills: Drill[] }) {
   const bossOn = s.settings.boss && canRun;
   const topicPool = useMemo(
     () => drills.filter((d) => d.topic !== INTERVIEW && topics.includes(d.topic) && (bossOn || d.type !== "boss") && drillUnlocked(s, d)),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [drills, topics.join(","), bossOn, s.settings.unlockAll, s.steps, s.drills, s.placed],
   );
   const interviewPool = useMemo(() => drills.filter((d) => d.topic === INTERVIEW && (bossOn || d.type !== "boss")), [drills, bossOn]);
@@ -131,7 +130,6 @@ function Arena({ drills }: { drills: Drill[] }) {
     setParams({}, { replace: true });
     start("interview");
     // Only once, when the page opens with that address.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // The run is saved after every answer, so leaving needs nothing more.
@@ -272,7 +270,7 @@ function Arena({ drills }: { drills: Drill[] }) {
       </p>
       <div className="dm-grid">
         <div className="dm-main">
-          {phase === "playing" && drill && <Rep key={drill.id + ":" + rep} drill={drill} onAnswer={(g, ok) => answer(rep, g, ok)} />}
+          {phase === "playing" && drill && <Rep key={drill.id + ":" + rep} drill={drill} onAnswer={(g, ok) => answer(rep, g, ok)} onWaited={(ms) => (repStart.current += ms)} />}
           {phase === "review" && lastWrong && (
             <Death drill={lastWrong.drill} given={lastWrong.given} title="Hit! A life lost" sub={`${hp} ${hp === 1 ? "life" : "lives"} left${mode !== "warmup" ? ", and the streak starts again" : ""}.`}>
               <button type="button" className="btn btn-primary" onClick={continueAfterReview}>

@@ -12,11 +12,14 @@ import { marked } from "marked";
 import { FILE_MARK, splitFiles } from "../src/grader/files.js";
 import { readOnlyBlockHtml } from "../src/components/code-blocks.ts";
 import { assetHtml, parseShot, windowShotHtml } from "../src/components/window-blocks.ts";
+import { CONTACT_EMAIL, CONTACT_URL } from "../src/lib/site.ts";
 import { RECORD_NOTICE } from "../src/lib/record.ts";
+import { TERMS_LEAD, TERMS_TITLE, termsHtml } from "../src/lib/terms.ts";
 import { PRO_GUIDE_HTML, PRO_HONEST, PRO_LEAD } from "../src/lib/pro-guide.ts";
 import { readProTrack } from "./pro-track/site.mjs";
 import { PYTHON_DOCS_URL, KIND_LABEL, TOPICS_LEAD, aboutParts, matchCount, topicLetter } from "../src/lib/topics.ts";
 import { withBase } from "../src/lib/site-links.ts";
+import { pageTitle, TITLE_MAX } from "../src/lib/page-title.ts";
 import { groupNextParts } from "../src/lib/group-end.ts";
 import { COST_COLUMNS, INTERVIEW_HEADINGS, INTERVIEW_START, INTERVIEW_TITLE, PATTERN_COLUMNS, questions } from "../src/lib/interview.ts";
 
@@ -144,6 +147,48 @@ const moocCount = content.plan.length - extraCount;
 const moocLive = !allLive && content.plan.every((m) => m.course === "extra" || m.live);
 const groupNames = GROUPS.map((g) => g.title).join(" and ");
 const page = (route, p) => pages.push({ route, index: true, type: "website", jsonld: null, ...p });
+/** The longest meta description a page gets, in characters (search results cut them at about this). */
+const DESCRIPTION_MAX = 155;
+
+// ---------------------------------------------------------------- structured data (JSON-LD)
+// The course as a whole (the modules, projects and Pro Track), described in full on the home and
+// course pages; lessons, projects and hub pages point to it by its @id (isPartOf). No ratings or
+// reviews: the site has none.
+const COURSE_ID = `${SITE}/#course`;
+const LD = "https://schema.org";
+const courseRef = { "@type": "Course", "@id": COURSE_ID, name: `Learn Python with ${NAME}`, url: canonical("/learn") };
+const courseLd = {
+  "@context": LD,
+  ...courseRef,
+  description: `A free, non-commercial Python course whose exercises run on real Python (CPython 3.14) in the browser, following the University of Helsinki's Python Programming MOOC, with projects and a Pro Track.`,
+  provider: { "@type": "Organization", name: NAME, url: `${SITE}/` },
+  isAccessibleForFree: true,
+  inLanguage: "en",
+  educationalLevel: "Beginner to advanced",
+  teaches: ["Python programming", "Variables, conditions and loops", "Functions, lists and dictionaries", "Files and errors", "Classes and objects", "Recursion and functional programming", "Regular expressions", "Games with pygame"],
+  license: LICENSE,
+  isBasedOn: { "@type": "Course", name: MOOC_NAME, url: MOOC, provider: { "@type": "CollegeOrUniversity", name: "University of Helsinki" } },
+  hasCourseInstance: { "@type": "CourseInstance", courseMode: "Online" },
+  offers: { "@type": "Offer", price: 0, priceCurrency: "USD", category: "Free" },
+};
+/** A BreadcrumbList from the home page down: [name, route] pairs, the page itself last. */
+const breadcrumbs = (...trail) => ({
+  "@context": LD,
+  "@type": "BreadcrumbList",
+  itemListElement: [[NAME, "/"], ...trail].map(([name, route], i) => ({ "@type": "ListItem", position: i + 1, name, item: canonical(route) })),
+});
+/** A hub page (the course, a module, the projects): a CollectionPage of the course, listing its pages as [name, route] pairs. */
+const collection = (route, name, description, items) => ({
+  "@context": LD,
+  "@type": "CollectionPage",
+  name,
+  description,
+  url: canonical(route),
+  inLanguage: "en",
+  isPartOf: { "@type": "WebSite", name: NAME, url: `${SITE}/` },
+  about: courseRef,
+  ...(items?.length ? { mainEntity: { "@type": "ItemList", numberOfItems: items.length, itemListElement: items.map(([n, r], i) => ({ "@type": "ListItem", position: i + 1, name: n, url: canonical(r) })) } } : {}),
+});
 
 // The MOOC parts whose modules are all online, from part 1 on (as the home page says).
 const moocParts = [...new Set(content.plan.filter((m) => m.part != null).map((m) => m.part))].sort((a, b) => a - b);
@@ -152,13 +197,16 @@ const partsLive = firstOpenPart < 0 ? moocParts.length : firstOpenPart;
 
 page("/", {
   title: `${NAME}: learn Python in your browser`,
-  description: `Free, non-commercial Python lessons with real Python (CPython 3.14) running in your browser. Follows the University of Helsinki's Python Programming MOOC, with its own lessons and exercises.`,
-  jsonld: {
-    "@context": "https://schema.org",
-    "@type": "WebSite",
-    name: NAME,
-    url: SITE + "/",
-  },
+  description: `Free Python lessons with real Python (CPython 3.14) running in your browser, following the University of Helsinki's Python Programming MOOC.`,
+  jsonld: [
+    {
+      "@context": "https://schema.org",
+      "@type": "WebSite",
+      name: NAME,
+      url: SITE + "/",
+    },
+    courseLd,
+  ],
   body: `<h1>Learn Python by writing real Python</h1>
 <p>Every exercise is run by real Python (CPython 3.14, compiled to WebAssembly), inside your browser, on your own device. The lessons follow the University of Helsinki's Python Programming MOOC, from your first print to classes, recursion, regular expressions and games with pygame, with their own explanations and exercises.</p>
 <p>${
@@ -175,9 +223,15 @@ page("/", {
 <p><a href="${link("/pro")}">Pro Track</a>: after the course, projects to build on your own computer with Python and pytest tests.</p>`,
 });
 
+const learnDescription = `The course: ${content.plan.length} modules, ${moocCount} following the University of Helsinki's Python MOOC, parts 1 to 14${extraCount ? `, and ${extraCount} extra ${extraCount === 1 ? "module" : "modules"} of Python Arena's own` : ""}. ${allLive ? "All are online." : `${content.modules.length} are online so far.`}`;
 page("/learn", {
-  title: `All modules | ${NAME}`,
-  description: `The course plan: ${moocCount} modules following the University of Helsinki's Python Programming MOOC, parts 1 to 14${extraCount ? `, plus ${extraCount} extra ${extraCount === 1 ? "module" : "modules"} of Python Arena's own (${groupNames})` : ""}. ${allLive ? "All of them are online." : moocLive ? `The MOOC's ${moocCount} are online${extraLive ? `, and ${extraLive} of the extra modules so far.` : `. The extra ${extraCount === 1 ? "module comes" : "modules come"} in later updates.`}` : `${content.modules.length} are online so far.`}`,
+  title: pageTitle("All modules"),
+  description: learnDescription,
+  jsonld: [
+    courseLd,
+    collection("/learn", "All modules", learnDescription, content.modules.map((m) => [`Module ${m.number}: ${m.title}`, modulePath(m)])),
+    breadcrumbs(["Learn", "/learn"]),
+  ],
   body:
     `<h1>The course</h1><p>Python Arena follows the order and topics of the University of Helsinki's Python Programming MOOC, parts 1 to 14, with its own lessons and exercises.${allLive ? "" : " Modules that aren't written yet are listed so you can see what's coming."}</p><p><a href="${link("/projects")}">Projects</a>: larger programs built over several milestones, each after the modules it needs.</p><p><a href="${link("/pro")}">Pro Track</a>: projects for your own computer, for after the course.</p><p><a href="${link("/topics")}">Topics A to Z</a>: Python keywords, functions, methods and ideas, each with the steps that teach it.</p>` +
     [
@@ -213,30 +267,38 @@ const courseEnd = (m) => {
 };
 for (const m of content.modules) {
   page(modulePath(m), {
-    title: `Module ${m.number}: ${m.title} | ${NAME}`,
+    title: pageTitle(`Module ${m.number}: ${m.title}`),
     description: summary(m.summary),
+    jsonld: [
+      collection(modulePath(m), `Module ${m.number}: ${m.title}`, summary(m.summary), m.steps.map((s) => [s.title, stepPath(m, s)])),
+      breadcrumbs(["Learn", "/learn"], [`Module ${m.number}: ${m.title}`, modulePath(m)]),
+    ],
     body: `<nav aria-label="Breadcrumb"><a href="${link("/learn")}">Learn</a></nav><p class="eyebrow">Module ${m.number}${extraTag(m)}</p><h1>${esc(m.title)}</h1><p>${esc(m.summary)}</p><h2>Steps</h2><ol>${m.steps.map((s) => `<li><a href="${link(stepPath(m, s))}">${esc(s.title)}</a></li>`).join("")}</ol>${courseEnd(m)}<aside class="credit">${credit(m)}</aside>`,
   });
   m.steps.forEach((s, i) => {
     const prev = i > 0 ? `<a href="${link(stepPath(m, m.steps[i - 1]))}">Previous: ${esc(m.steps[i - 1].title)}</a>` : "";
     const next = i + 1 < m.steps.length ? `<a href="${link(stepPath(m, m.steps[i + 1]))}">Next: ${esc(m.steps[i + 1].title)}</a>` : "";
     page(stepPath(m, s), {
-      title: `${s.title} · ${m.title} | ${NAME}`,
+      title: pageTitle(s.title, m.title),
       description: summary(s.text),
       type: "article",
-      jsonld: {
-        "@context": "https://schema.org",
-        "@type": "LearningResource",
-        name: s.title,
-        description: summary(s.text),
-        learningResourceType: "Exercise",
-        interactivityType: "active",
-        isAccessibleForFree: true,
-        inLanguage: "en",
-        programmingLanguage: "Python",
-        license: LICENSE,
-        url: canonical(stepPath(m, s)),
-      },
+      jsonld: [
+        {
+          "@context": "https://schema.org",
+          "@type": "LearningResource",
+          name: s.title,
+          description: summary(s.text),
+          learningResourceType: "Exercise",
+          interactivityType: "active",
+          isAccessibleForFree: true,
+          inLanguage: "en",
+          programmingLanguage: "Python",
+          license: LICENSE,
+          url: canonical(stepPath(m, s)),
+          isPartOf: courseRef,
+        },
+        breadcrumbs(["Learn", "/learn"], [`Module ${m.number}: ${m.title}`, modulePath(m)], [s.title, stepPath(m, s)]),
+      ],
       preload: lessonFile.get(s.id),
       // The same layout as the app's lesson page, so nothing jumps when the app takes over.
       layout: true,
@@ -263,31 +325,37 @@ function afterModule(p) {
   const name = `module ${m.number}: ${esc(m.title)}`;
   return `After ${m.live ? `<a href="${link(modulePath(m))}">${name}</a>` : name}`;
 }
+const PROJECTS_DESCRIPTION = "Larger Python programs built over several milestones, each starting from your own code of the one before. Each project comes after the modules it needs.";
 page("/projects", {
-  title: `Projects: larger Python programs, one milestone at a time | ${NAME}`,
-  description: "Larger Python programs built over several milestones, each starting from your own code of the one before. Each project comes after the modules it needs.",
+  title: pageTitle("Python projects, one milestone at a time"),
+  description: PROJECTS_DESCRIPTION,
+  jsonld: [collection("/projects", "Projects", PROJECTS_DESCRIPTION, projects.map((p) => [p.title, projectPath(p)])), breadcrumbs(["Learn", "/learn"], ["Projects", "/projects"])],
   body: `<nav aria-label="Breadcrumb"><a href="${link("/learn")}">Learn</a></nav><h1>Projects</h1><p>Larger programs, built one milestone at a time. Each milestone starts from your own code of the one before it, so at the end you have one whole program that you wrote.</p>${
     projects.length ? `<ul>${projects.map((p) => `<li><a href="${link(projectPath(p))}">${esc(p.title)}</a> (${afterModule(p)}): ${esc(p.summary)}</li>`).join("")}</ul>` : "<p>No projects yet. They're on their way.</p>"
   }`,
 });
 for (const p of projects) {
   page(projectPath(p), {
-    title: `${p.title} · Projects | ${NAME}`,
+    title: pageTitle(p.title, "Projects"),
     description: summary(p.summary),
     type: "article",
-    jsonld: {
-      "@context": "https://schema.org",
-      "@type": "LearningResource",
-      name: p.title,
-      description: summary(p.summary),
-      learningResourceType: "Project",
-      interactivityType: "active",
-      isAccessibleForFree: true,
-      inLanguage: "en",
-      programmingLanguage: "Python",
-      license: LICENSE,
-      url: canonical(projectPath(p)),
-    },
+    jsonld: [
+      {
+        "@context": "https://schema.org",
+        "@type": "LearningResource",
+        name: p.title,
+        description: summary(p.summary),
+        learningResourceType: "Project",
+        interactivityType: "active",
+        isAccessibleForFree: true,
+        inLanguage: "en",
+        programmingLanguage: "Python",
+        license: LICENSE,
+        url: canonical(projectPath(p)),
+        isPartOf: courseRef,
+      },
+      breadcrumbs(["Learn", "/learn"], ["Projects", "/projects"], [p.title, projectPath(p)]),
+    ],
     preload: p.file,
     // The same layout as the app's project page, so nothing jumps when the app takes over.
     layout: true,
@@ -315,9 +383,11 @@ const PRO_SECTIONS = [
   ["github", "Put it on GitHub (optional)"],
 ];
 const PRO_CRUMBS = `<nav class="crumbs" aria-label="Breadcrumb"><a href="${link("/learn")}">Learn</a> › `;
+const PRO_DESCRIPTION = "Projects to build on your own computer after the course, with Python, pip and pytest tests, and GitHub Actions running the tests if you like.";
 page("/pro", {
-  title: `Pro Track: Python projects for your own computer | ${NAME}`,
-  description: "Projects to build on your own computer after the course, with Python, pip and pytest tests, and GitHub Actions running the tests in your own repository if you like.",
+  title: pageTitle("Pro Track: Python projects for your computer"),
+  description: PRO_DESCRIPTION,
+  jsonld: [collection("/pro", "Pro Track", PRO_DESCRIPTION, pro.projects.map((p) => [p.title, proPath(p)])), breadcrumbs(["Learn", "/learn"], ["Pro Track", "/pro"])],
   layout: true,
   body: `<div class="pro-page narrow">${PRO_CRUMBS}<span>Pro Track</span></nav><div class="page-head"><h1>Pro Track</h1><p class="lead">${esc(PRO_LEAD)}</p><p class="pro-honest">${esc(PRO_HONEST)}</p></div>
 <section><h2>The projects</h2>${
@@ -335,20 +405,24 @@ pro.projects.forEach((p, k) => {
     return `<li>${esc(x.what)} (from ${m?.live ? `<a href="${link(modulePath(m))}">${name}</a>` : name})</li>`;
   };
   page(proPath(p), {
-    title: `${p.title} · Pro Track | ${NAME}`,
+    title: pageTitle(p.title, "Pro Track"),
     description: summary(p.summary),
     type: "article",
-    jsonld: {
-      "@context": "https://schema.org",
-      "@type": "LearningResource",
-      name: p.title,
-      description: summary(p.summary),
-      learningResourceType: "Project",
-      isAccessibleForFree: true,
-      inLanguage: "en",
-      programmingLanguage: "Python",
-      url: canonical(proPath(p)),
-    },
+    jsonld: [
+      {
+        "@context": "https://schema.org",
+        "@type": "LearningResource",
+        name: p.title,
+        description: summary(p.summary),
+        learningResourceType: "Project",
+        isAccessibleForFree: true,
+        inLanguage: "en",
+        programmingLanguage: "Python",
+        url: canonical(proPath(p)),
+        isPartOf: courseRef,
+      },
+      breadcrumbs(["Learn", "/learn"], ["Pro Track", "/pro"], [p.title, proPath(p)]),
+    ],
     layout: true,
     body: `<div class="pro-page pro-project narrow">${PRO_CRUMBS}<a href="${link("/pro")}">Pro Track</a></nav><div class="page-head"><p class="eyebrow">Pro Track project · about ${esc(p.hours)} hours</p><h1>${esc(p.title)}</h1><p class="lead">${p.summaryHtml}</p>
 <p class="actions"><a class="btn btn-primary" href="${BASE}${p.zip.file}" download="${p.id}.zip">Download the project (zip, ${Math.max(1, Math.round(p.zip.bytes / 1024))} KB)</a> <a class="btn" href="${p.folder}">The folder on GitHub</a> <a class="btn" href="#checklist">Your checklist (0 of ${p.checklist.length} ticked)</a></p>
@@ -381,8 +455,12 @@ const topicHtml = (t) =>
     .join("")}${t.drills ? `<li><a href="${link("/deathmatch")}?topic=${encodeURIComponent(t.drills.topic)}">Drills in Deathmatch</a> <span class="muted">(topic: ${esc(t.drills.title)})</span></li>` : ""}</ul></li>`;
 if (topics.length)
   page("/topics", {
-    title: `Python topics A to Z | ${NAME}`,
+    title: pageTitle("Python topics A to Z"),
     description: `${topics.length} Python keywords, functions, methods and ideas, A to Z, each in one plain line with links to the Python Arena lessons that teach it.`,
+    jsonld: [
+      collection("/topics", "Python topics A to Z", `${topics.length} Python keywords, functions, methods and ideas, A to Z, each with links to the lessons that teach it.`),
+      breadcrumbs(["Learn", "/learn"], ["Topics A to Z", "/topics"]),
+    ],
     layout: true,
     body: `<div class="topics-page narrow"><nav class="crumbs" aria-label="Breadcrumb"><a href="${link("/learn")}">Learn</a> › <span>Topics A to Z</span></nav><div class="page-head"><h1>Topics A to Z</h1><p class="lead">${esc(TOPICS_LEAD)} <a href="${PYTHON_DOCS_URL}">Python's library reference</a>.</p></div>
 <div class="topics-search" role="search"><label for="topics-q">Search the topics</label><input id="topics-q" type="search" autocomplete="off" spellcheck="false" aria-describedby="topics-count"><p id="topics-count" class="muted small" role="status">${esc(matchCount(topics.length, topics.length, ""))}</p></div>
@@ -403,8 +481,9 @@ if (interview) {
       ? `<li class="module module-live"><a href="${link(modulePath(m))}" class="module-link"><span class="module-num" aria-hidden="true">${m.number}</span><span class="module-title"><span class="visually-hidden">Module ${m.number}: </span>${esc(m.title)}</span><span class="module-count">${content.modules.find((x) => x.id === m.id).steps.length} steps</span></a></li>`
       : `<li class="module module-planned"><span class="module-num" aria-hidden="true">${m.number}</span><span class="module-title"><span class="visually-hidden">Module ${m.number}: </span>${esc(m.title)}</span><span class="module-count">not written yet</span></li>`;
   page("/interview", {
-    title: `${INTERVIEW_TITLE}: data structures, algorithms and Python's costs | ${NAME}`,
+    title: pageTitle(`Python ${INTERVIEW_TITLE.toLowerCase()}: data structures and algorithms`),
     description: summary(interview.intro),
+    jsonld: breadcrumbs(["Learn", "/learn"], [INTERVIEW_TITLE, "/interview"]),
     layout: true,
     body: `<div class="interview-page narrow"><nav class="crumbs" aria-label="Breadcrumb"><a href="${link("/learn")}">Learn</a> › <span>${INTERVIEW_TITLE}</span></nav><div class="page-head"><h1>${INTERVIEW_TITLE}</h1><div class="md lead iv-intro">${siteMd(interview.intro)}</div></div>
 <section aria-labelledby="iv-modules-h"><h2 id="iv-modules-h">${esc(group?.title ?? "")}</h2>${lead(interview.modules.lead)}<ol class="modules iv-modules">${content.plan.filter((m) => m.group === interview.modules.group).map(moduleItem).join("")}</ol></section>
@@ -436,7 +515,7 @@ page("/playground", {
 // Practice pages: the text that describes them, the same as the app's first view of each.
 page("/deathmatch", {
   title: `Deathmatch: Python practice drills | ${NAME}`,
-  description: "Endless quick Python drills from the lessons you've finished: predict the output, fill the blank, spot the bug, will it run, and small programs to write. Spaced review and interview prep.",
+  description: "Endless quick Python drills from your finished lessons: predict the output, fill the blank, spot the bug and write small programs, with spaced review.",
   layout: true,
   body: `<div class="lobby practice-page"><div class="page-head"><h1>Deathmatch</h1><p class="muted">Endless quick reps from the lessons you've finished: predict the output, fill the blank, spot the bug, will it run, pick one. Every 8th rep is a boss rep, a small program you write and run for real. Drills you miss come back more often until you know them.</p><p class="muted small">Stuck on a keyword or a method? <a href="${link("/topics")}">Topics A to Z</a> says what it is in one line and links to the step that teaches it.</p><p class="muted small">Getting ready for a coding interview? Interview prep mode is open to everyone, and the <a href="${link("/interview")}">${INTERVIEW_TITLE}</a> page has the modules on data structures and algorithms, which technique fits which problem, and what Python's operations cost.</p></div></div>`,
 });
@@ -453,7 +532,9 @@ page("/placement", {
   body: `<div class="narrow"><div class="page-head"><h1>Placement quiz</h1><p>Already know some Python? Answer a few quick questions, one for each module that follows the MOOC${content.plan.every((m) => m.course === "extra" || m.live) ? "" : " written so far"}. The first one you miss shows where to start, and you can skip the modules before it.</p></div></div>`,
 });
 
-page("/settings", { title: `Settings | ${NAME}`, description: "Theme, text size, the Python download, and your progress on this device: move it to another device with a transfer link, a QR code or a progress file.", body: `<h1>Settings</h1><p>Theme, text size, the Python download, and your progress. Everything here is saved in this browser only; a transfer link, a QR code or a progress file moves your progress to another device.</p>` });
+// Settings are this browser's own (theme, text size, progress): not for search engines (noindex, not in
+// the sitemap), as on the other Arena sites, but saved for offline use.
+page("/settings", { title: `Settings | ${NAME}`, index: false, description: "Theme, text size, the Python download, and your progress on this device: move it to another device with a transfer link, a QR code or a progress file.", body: `<h1>Settings</h1><p>Theme, text size, the Python download, and your progress. Everything here is saved in this browser only; a transfer link, a QR code or a progress file moves your progress to another device.</p>` });
 // Where a transfer link opens (/transfer/#p=...): the link is read in the browser, so the page is
 // the same for every link. Not for search engines (noindex, not in the sitemap), but saved for offline use.
 page("/transfer", {
@@ -474,8 +555,14 @@ page("/record", {
 });
 page("/about", {
   title: `About and credits | ${NAME}`,
-  description: "What Python Arena is, the University of Helsinki course it follows, how Python runs in the browser, privacy and licenses.",
-  body: `<h1>About and credits</h1><p>Python Arena is a free, non-commercial site for learning Python, with real Python running in the browser. Its modules follow the order and topics of the <a href="${MOOC}">${MOOC_NAME}</a>, a free course by the University of Helsinki licensed under <a href="${LICENSE}">CC BY-NC-SA 4.0</a>. Python Arena is not affiliated with or endorsed by the University of Helsinki, MOOC.fi or the Python Software Foundation.</p>`,
+  description: "What Python Arena is, the University of Helsinki course it follows, how Python runs in the browser, and licenses.",
+  body: `<h1>About and credits</h1><p>Python Arena is a free, non-commercial site for learning Python, with real Python running in the browser. Its modules follow the order and topics of the <a href="${MOOC}">${MOOC_NAME}</a>, a free course by the University of Helsinki licensed under <a href="${LICENSE}">CC BY-NC-SA 4.0</a>. Python Arena is not affiliated with or endorsed by the University of Helsinki, MOOC.fi or the Python Software Foundation.</p><p>Contact: <a href="${CONTACT_URL}">${CONTACT_EMAIL}</a></p>`,
+});
+page("/terms", {
+  title: `${TERMS_TITLE} | ${NAME}`,
+  description: "The rules for using Python Arena, who is responsible for the code you run or share, and what happens to your data: no account, no ads, no analytics.",
+  layout: true,
+  body: `<div class="narrow about md"><div class="page-head"><h1>${TERMS_TITLE}</h1><p class="lead">${TERMS_LEAD}</p></div>${termsHtml(BASE)}</div>`,
 });
 
 // ---------------------------------------------------------------- write
@@ -492,21 +579,39 @@ const ARENA_MARKS = {
   java: `<svg class="arena-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><rect width="32" height="32" rx="8" fill="#E11D21"></rect><path d="M11.5 8.8H21.5M18.6 8.8V18.4c0 3-1.7 4.8-4.4 4.8-1.9 0-3.2-.9-3.9-2.5" fill="none" stroke="#fff" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>`,
   python: `<svg class="arena-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><rect width="32" height="32" rx="8" fill="#3776AB"></rect>${PY_PROMPT}</svg>`,
   rust: `<svg class="arena-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><defs><linearGradient id="arena-rust-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F98A1F"></stop><stop offset="0.5" stop-color="#E5531A"></stop><stop offset="1" stop-color="#B7410E"></stop></linearGradient></defs><rect width="32" height="32" rx="8" fill="url(#arena-rust-g)"></rect><rect x="0.5" y="0.5" width="31" height="31" rx="7.5" fill="none" stroke="#fff" stroke-opacity="0.22"></rect><path d="M5.2 15.4c-1.7-1.3-1.9-4-.4-5.6 1-1 2.4-1.2 3.6-.7l-1.3 2.3 2.4.4c.3 1.6-.4 3.2-1.8 3.9-.8.4-1.7.3-2.5-.3z" fill="#fff"></path><path d="M26.8 15.4c1.7-1.3 1.9-4 .4-5.6-1-1-2.4-1.2-3.6-.7l1.3 2.3-2.4.4c-.3 1.6.4 3.2 1.8 3.9.8.4 1.7.3 2.5-.3z" fill="#fff"></path><path d="M8.6 15.2l2.4 2.2M23.4 15.2l-2.4 2.2" stroke="#fff" stroke-width="1.6" stroke-linecap="round"></path><path d="M10.2 22.2l-2 2.6M12.6 23.2l-1.2 2.8M21.8 22.2l2 2.6M19.4 23.2l1.2 2.8" stroke="#fff" stroke-width="1.5" stroke-linecap="round"></path><path d="M8.6 20.4c0-3.9 3.3-7 7.4-7s7.4 3.1 7.4 7c0 1.9-3.3 3.3-7.4 3.3s-7.4-1.4-7.4-3.3zM9.6 16.6l.4-2.2 1.6 1M11.4 14.6l.9-2.1 1.3 1.4M14 13.4l1-1.9 1 1.9M17 13.4l1.3-1.4.9 2.1M19.4 14.6l1.6-1 .4 2.2" fill="#fff" stroke="#fff" stroke-width="1" stroke-linejoin="round"></path><circle cx="13.3" cy="18.6" r="1.35" fill="#2b1206"></circle><circle cx="18.7" cy="18.6" r="1.35" fill="#2b1206"></circle><circle cx="13.7" cy="18.1" r="0.45" fill="#fff"></circle><circle cx="19.1" cy="18.1" r="0.45" fill="#fff"></circle></svg>`,
+  embedded: `<svg class="arena-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><defs><linearGradient id="arena-embedded-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#23966A"></stop><stop offset="0.55" stop-color="#14694A"></stop><stop offset="1" stop-color="#0B4532"></stop></linearGradient></defs><rect width="32" height="32" rx="8" fill="url(#arena-embedded-g)"></rect><rect x="0.5" y="0.5" width="31" height="31" rx="7.5" fill="none" stroke="#fff" stroke-opacity="0.22"></rect><path d="M5.5 12.5h5M5.5 19.5h5M21.5 12.5h5M21.5 19.5h5M12.5 5.5v5M19.5 5.5v5M12.5 21.5v5M19.5 21.5v5" stroke="#F0C35A" stroke-width="2.2" stroke-linecap="round"></path><rect x="10" y="10" width="12" height="12" rx="2.4" fill="#0A0D0C" stroke="#F0C35A" stroke-width="1.8"></rect><circle cx="13.4" cy="13.4" r="1" fill="#F0C35A"></circle></svg>`,
 };
 const ARENAS = [
   ["cpp", "C/C++ Arena", "C and C++", "https://cpparena.com/"],
   ["java", "Java Arena", "Java", "https://javaarena.com/"],
   ["rust", "RustArena", "Rust", "https://rustarena.app/"],
   ["python", "Python Arena", "Python", "https://pythonarena.org/"],
+  ["embedded", "Embedded Arena", "embedded systems", "https://embeddedarena.com/"],
 ];
 const arenaText = (name, sub) => `<span class="arena-text"><span class="arena-name">${name}</span><span class="arena-sub">${sub}</span></span>`;
-const ARENA_ROW = `<div class="arena-family"><h2>Arena sites</h2><p>Learn another language the same way, free.</p><ul class="arena-cards">${ARENAS.map(([id, name, language, url]) => `<li>${id === "python" ? `<div class="arena-item arena-here">${ARENA_MARKS[id]}${arenaText(name, "You're here")}</div>` : `<a class="arena-item" href="${url}">${ARENA_MARKS[id]}${arenaText(name, `Learn ${language} <span aria-hidden="true">·</span> ${new URL(url).host}`)}</a>`}</li>`).join("")}</ul></div>`;
-const FOOTER = `<footer class="footer"><div class="footer-inner"><div class="footer-grid"><div class="footer-brand">${BRAND}<p>Learn Python with the real Python, running in your browser. Free and non-commercial.</p></div><div class="footer-col"><h2>Learn</h2><ul><li><a href="${link("/learn")}">All modules</a></li><li><a href="${link("/learn/printing")}">Start with module 1</a></li><li><a href="${link("/projects")}">Projects</a></li><li><a href="${link("/pro")}">Pro Track</a></li><li><a href="${link("/topics")}">Topics A to Z</a></li><li><a href="${link("/playground")}">Playground</a></li></ul></div><div class="footer-col"><h2>Practice</h2><ul><li><a href="${link("/deathmatch")}">Deathmatch</a></li><li><a href="${link("/daily")}">Daily challenge</a></li><li><a href="${link("/interview")}">Interview prep</a></li><li><a href="${link("/placement")}">Placement quiz</a></li></ul></div><div class="footer-col"><h2>Site</h2><ul><li><a href="${link("/settings")}">Settings</a></li><li><a href="${link("/about")}">About and credits</a></li><li><a href="${REPO}">Source on GitHub</a></li><li><a href="${REPO}/issues/new">Report a problem</a></li></ul></div></div>${ARENA_ROW}<div class="footer-bottom"><p>The course's lessons follow the order and topics of the <a href="${MOOC}">Python Programming MOOC</a> by the University of Helsinki, licensed under <a href="${LICENSE}" rel="license">CC BY-NC-SA 4.0</a>. Python Arena's lessons are shared under the same license; the site's code is MIT licensed. Python Arena is not affiliated with or endorsed by the University of Helsinki, MOOC.fi or the Python Software Foundation. "Python" is a registered trademark of the Python Software Foundation.</p><p>Your progress stays in this browser. No account, no ads, no tracking.</p></div></div></footer>`;
+const ARENA_ROW = `<div class="arena-family"><h2>Arena sites</h2><p>Learn another language or embedded systems the same way, free.</p><ul class="arena-cards">${ARENAS.map(([id, name, language, url]) => `<li>${id === "python" ? `<div class="arena-item arena-here">${ARENA_MARKS[id]}${arenaText(name, "You're here")}</div>` : `<a class="arena-item" href="${url}">${ARENA_MARKS[id]}${arenaText(name, `Learn ${language} <span aria-hidden="true">·</span> ${new URL(url).host}`)}</a>`}</li>`).join("")}</ul></div>`;
+const FOOTER = `<footer class="footer"><div class="footer-inner"><div class="footer-grid"><div class="footer-brand">${BRAND}<p>Learn Python with the real Python, running in your browser. Free and non-commercial.</p></div><div class="footer-col"><h2>Learn</h2><ul><li><a href="${link("/learn")}">All modules</a></li><li><a href="${link("/learn/printing")}">Start with module 1</a></li><li><a href="${link("/projects")}">Projects</a></li><li><a href="${link("/pro")}">Pro Track</a></li><li><a href="${link("/topics")}">Topics A to Z</a></li><li><a href="${link("/playground")}">Playground</a></li></ul></div><div class="footer-col"><h2>Practice</h2><ul><li><a href="${link("/deathmatch")}">Deathmatch</a></li><li><a href="${link("/daily")}">Daily challenge</a></li><li><a href="${link("/interview")}">Interview prep</a></li><li><a href="${link("/placement")}">Placement quiz</a></li></ul></div><div class="footer-col"><h2>Site</h2><ul><li><a href="${link("/settings")}">Settings</a></li><li><a href="${link("/about")}">About and credits</a></li><li><a href="${link("/terms")}">${TERMS_TITLE}</a></li><li><a href="${REPO}">Source on GitHub</a></li><li><a href="${REPO}/issues/new">Report a problem</a></li><li><a href="${CONTACT_URL}">Contact</a></li></ul></div></div>${ARENA_ROW}<div class="footer-bottom"><p>The course's lessons follow the order and topics of the <a href="${MOOC}">Python Programming MOOC</a> by the University of Helsinki, licensed under <a href="${LICENSE}" rel="license">CC BY-NC-SA 4.0</a>. Python Arena's lessons are shared under the same license; the site's code is MIT licensed. Python Arena is not affiliated with or endorsed by the University of Helsinki, MOOC.fi or the Python Software Foundation. "Python" is a registered trademark of the Python Software Foundation.</p><p>Your progress stays in this browser. No account, no ads, no tracking.</p></div></div></footer>`;
 // The fonts are needed for the first paint: fetch them right away instead of after the CSS.
 const FONTS = fs
   .readdirSync(path.join(DIST, "assets"))
   .filter((f) => f.endsWith(".woff2"))
   .map((f) => `<link rel="preload" href="${link("/assets/" + f)}" as="font" type="font/woff2" crossorigin>`);
+
+// The picture link previews show (public/og-image.png): the home page, as a screenshot.
+const OG_IMAGE = `${SITE}/og-image.png`;
+const OG_IMAGE_SIZE = [1280, 640];
+const OG_IMAGE_ALT = `${NAME}: learn Python by writing real Python, in your browser`;
+
+/**
+ * Cloudflare's Email Address Obfuscation (on for the site's domain) rewrites anything that looks like an
+ * email address in a page's text into a link to a script, so a code sample such as
+ * `git config --global user.email you@example.com` showed "[email protected]" without JavaScript.
+ * It does the same to mailto: links. The site has no addresses to hide (its own contact address is meant
+ * to be read): every mailto: link, whole, and every other address in the text (never in a tag) is kept as
+ * written between the <!--email_off--> comments Cloudflare leaves alone. check-links.mjs checks it.
+ */
+const MAILTO_TAG_OR_EMAIL = /<a\s[^>]*href="mailto:[^>]*>[\s\S]*?<\/a>|<[^>]*>|[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
+const emailOff = (html) => html.replace(MAILTO_TAG_OR_EMAIL, (m) => (m.startsWith("<") && !/^<a\s[^>]*href="mailto:/.test(m) ? m : `<!--email_off-->${m}<!--/email_off-->`));
 
 function render(p) {
   const url = canonical(p.route);
@@ -518,10 +623,16 @@ function render(p) {
     `<meta property="og:title" content="${esc(p.title)}">`,
     `<meta property="og:description" content="${esc(p.description)}">`,
     `<meta property="og:url" content="${url}">`,
-    `<meta name="twitter:card" content="summary">`,
+    `<meta property="og:image" content="${OG_IMAGE}">`,
+    `<meta property="og:image:width" content="${OG_IMAGE_SIZE[0]}">`,
+    `<meta property="og:image:height" content="${OG_IMAGE_SIZE[1]}">`,
+    `<meta property="og:image:alt" content="${OG_IMAGE_ALT}">`,
+    `<meta name="twitter:card" content="summary_large_image">`,
+    `<meta name="twitter:image" content="${OG_IMAGE}">`,
+    `<meta name="twitter:image:alt" content="${OG_IMAGE_ALT}">`,
     ...FONTS,
     ...(p.preload ? [`<link rel="preload" href="${p.preload}" as="fetch" crossorigin>`] : []),
-    ...(p.jsonld ? [`<script type="application/ld+json">${JSON.stringify(p.jsonld).replace(/</g, "\\u003c")}</script>`] : []),
+    ...(p.jsonld ? [p.jsonld].flat().map((j) => `<script type="application/ld+json">${JSON.stringify(j).replace(/</g, "\\u003c")}</script>`) : []),
   ]
     .filter(Boolean)
     .join("\n    ");
@@ -529,8 +640,19 @@ function render(p) {
     .replace(/<title>[\s\S]*?<\/title>/, `<title>${esc(p.title)}</title>`)
     .replace(/<meta name="description" content="[^"]*" \/>/, `<meta name="description" content="${esc(p.description)}" />`)
     .replace("<!--head-->", head)
-    .replace("<!--app-->", `${HEADER}<main class="main${p.route === "/" ? " main-full" : ""}" id="main">${p.layout ? p.body : `<div class="prerendered${p.route === "/" ? " container" : " narrow"} md">${p.body}</div>`}</main>${FOOTER}`);
+    .replace("<!--app-->", `${HEADER}<main class="main${p.route === "/" ? " main-full" : ""}" id="main">${emailOff(p.layout ? p.body : `<div class="prerendered${p.route === "/" ? " container" : " narrow"} md">${p.body}</div>`)}</main>${emailOff(FOOTER)}`);
 }
+
+// Search results cut longer titles and descriptions: every page's fit, and no two pages share a title.
+const tooLong = pages.flatMap((p) => [
+  ...([...p.title].length > TITLE_MAX ? [`${p.route}: title of ${[...p.title].length} characters (at most ${TITLE_MAX}): ${p.title}`] : []),
+  ...([...p.description].length > DESCRIPTION_MAX ? [`${p.route}: description of ${[...p.description].length} characters (at most ${DESCRIPTION_MAX}): ${p.description}`] : []),
+]);
+if (tooLong.length) throw new Error(`prerender: shorten these:\n  ${tooLong.join("\n  ")}`);
+const titled = new Map();
+for (const p of pages) titled.set(p.title, [...(titled.get(p.title) ?? []), p.route]);
+const shared = [...titled].filter(([, routes]) => routes.length > 1);
+if (shared.length) throw new Error(`prerender: pages with the same title:\n  ${shared.map(([t, routes]) => `${t}: ${routes.join(", ")}`).join("\n  ")}`);
 
 for (const p of pages) {
   const dir = path.join(DIST, p.route);

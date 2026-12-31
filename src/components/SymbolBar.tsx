@@ -34,6 +34,12 @@ const KEYS: Key[] = [
   { label: "→", text: "", name: "cursor right", move: 1 },
 ];
 
+/**
+ * The button's accessible name: its visible label first, then what it types, so a voice-control user
+ * who says the label they see reaches it (WCAG 2.5.3, Label in Name), as in "\n newline escape".
+ */
+const accessibleName = (k: Key) => (k.name.toLowerCase().startsWith(k.label.toLowerCase()) ? k.name : `${k.label} ${k.name}`);
+
 type Editable = HTMLInputElement | HTMLTextAreaElement | HTMLElement;
 
 /** The one-line boxes the keys type into; other inputs (a new module's name) are left alone. */
@@ -102,7 +108,7 @@ export default function SymbolBar({ container }: { container: RefObject<HTMLElem
           key={k.name}
           type="button"
           className="symkey"
-          aria-label={k.name}
+          aria-label={accessibleName(k)}
           // Keep focus (and the phone keyboard) in the editor.
           onPointerDown={(e) => e.preventDefault()}
           onClick={() => {

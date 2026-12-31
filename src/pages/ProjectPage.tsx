@@ -17,7 +17,7 @@ export default function ProjectPage() {
   const { projectId = "" } = useParams();
   const summary = projectById.get(projectId);
   const { project, waited } = useProject(projectId);
-  useTitle(summary ? `${summary.title} · Projects` : "Project not found");
+  useTitle(summary ? summary.title : "Project not found", summary ? "Projects" : undefined);
   if (!summary || project === null) return <NotFound />;
   if (project === undefined || project === "error" || project === "gone") {
     return (
@@ -52,7 +52,6 @@ function ProjectView({ summary, project, takeFocus }: { summary: ProjectSummary;
   const h1Ref = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     if (takeFocus && (document.activeElement === document.body || !document.activeElement)) h1Ref.current?.focus({ preventScroll: true });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const ms = project.milestones;
   const progress = useStore((s) => s.projects[project.id]);

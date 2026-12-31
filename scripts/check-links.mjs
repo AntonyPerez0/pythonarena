@@ -8,6 +8,8 @@
 //   a file or folder that is in the repository.
 //   External: links in the built pages, the lesson files, content/**/*.yaml and the Pro Track's
 //   README files go only to ALLOWED_HOSTS (never a link shortener).
+//   Email: in the built pages, every address and mailto: link is between email_off comments, so
+//   Cloudflare doesn't rewrite it.
 //
 // Usage: npm run build && node scripts/check-links.mjs   (BASE_PATH as for the build; the site's own
 // address is read from the home page's canonical link, and links to it are checked in dist). Exits
@@ -26,6 +28,7 @@ export const ALLOWED_HOSTS = [
   'cpparena.com',
   'javaarena.com',
   'rustarena.app',
+  'embeddedarena.com',
   // Python itself, and the engine that runs it in the browser.
   'docs.python.org',
   'www.python.org',
@@ -57,6 +60,8 @@ export const ALLOWED_HOSTS = [
   // Licenses and credits.
   'creativecommons.org',
   'opensource.org',
+  // Cloudflare delivers the site; the terms and privacy page links to its privacy statement.
+  'www.cloudflare.com',
   'www.gnu.org',
   'www.mozilla.org',
 ];
@@ -94,6 +99,30 @@ export function htmlLinks(html) {
     }
   }
   return out.filter((l) => l.href !== '');
+}
+
+/**
+ * What Cloudflare's Email Address Obfuscation would rewrite on a page (a mailto: link or an address in the
+ * text, which then need JavaScript), because it isn't between a pair of email_off comments
+ * (scripts/prerender.mjs), and pairs that would break the page: one inside a tag, or around half a link.
+ */
+export function emailProblems(html) {
+  const problems = [];
+  let off = false;
+  let links = 0;
+  const body = html.replace(/(<(script|style)\b[^>]*>)[\s\S]*?<\/\2>/gi, '$1');
+  for (const part of body.match(/<[^>]*>|[^<]+/g) ?? []) {
+    if (part === '<!--email_off-->' || part === '<!--/email_off-->') {
+      const start = part === '<!--email_off-->';
+      if (off === start || links) problems.push(`${part} out of place`);
+      off = start;
+      links = 0;
+    } else if (part.includes('email_off')) problems.push(`an email_off comment inside a tag: ${part}`);
+    else if (off) links += /^<a\s/i.test(part) ? 1 : /^<\/a>/i.test(part) ? -1 : 0;
+    else if (part.startsWith('<') ? /mailto:|\bcontact@/i.test(part) : /[\w.+-]+@[\w-]+(\.[\w-]+)+/.test(part)) problems.push(`an email address outside email_off comments: ${part.trim().slice(0, 200)}`);
+  }
+  if (off) problems.push('<!--email_off--> without its end');
+  return problems;
 }
 
 /** The ids on a page, for #fragments. */
@@ -232,7 +261,9 @@ export async function checkLinks({ root, dist, base }) {
     const file = relative(dist, full).split('\\').join('/');
     const from = base + file.replace(/(^|\/)index\.html$/, '$1');
     counts.pages++;
-    for (const { href } of htmlLinks(readFileSync(full, 'utf8'))) checkAny(file, href, from);
+    const html = readFileSync(full, 'utf8');
+    for (const { href } of htmlLinks(html)) checkAny(file, href, from);
+    for (const p of emailProblems(html)) problems.push(`${file}: ${p}`);
   }
   // The sitemap and the manifest.
   const sitemap = readFileSync(join(dist, 'sitemap.xml'), 'utf8');

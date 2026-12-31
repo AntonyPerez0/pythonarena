@@ -1,5 +1,5 @@
 // After vite build and scripts/prerender.mjs: fills in the service worker's file list and version,
-// and checks the workers' size budgets.
+// and checks the pages' Content-Security-Policy and the workers' size budgets.
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -24,9 +24,10 @@ function walk(dir) {
 const files = walk(dist)
   .map((f) => relative(dist, f).split('\\').join('/'))
   .filter((f) => !f.startsWith('engine/') && f !== 'sw.js' && !f.endsWith('.map'));
-// Pages and their files are saved for offline use; license texts are not needed offline, and the
-// Pro Track's zips (pro/<id>.zip, for a computer) are fetched when downloaded, never saved (sw.js).
-const offline = (f) => !f.startsWith('licenses/') && f !== 'robots.txt' && f !== 'sitemap.xml' && !/^pro\/[^/]+\.zip$/.test(f);
+// Pages and their files are saved for offline use; license texts are not needed offline, the
+// Pro Track's zips (pro/<id>.zip, for a computer) are fetched when downloaded, never saved (sw.js), and
+// the link-preview picture (og-image.png) is only for other sites' previews.
+const offline = (f) => !f.startsWith('licenses/') && f !== 'robots.txt' && f !== 'sitemap.xml' && f !== 'og-image.png' && !/^pro\/[^/]+\.zip$/.test(f);
 const assets = files
   .filter(offline)
   .map((f) => (f.endsWith('index.html') ? f.slice(0, -'index.html'.length) : f));
@@ -41,6 +42,16 @@ const sw = readFileSync(swPath, 'utf8')
 writeFileSync(swPath, sw);
 
 console.log(`finish-build: service worker ${version} with ${assets.length} files`);
+
+// Every page has the policy (vite.config.ts), and none shows a picture from another site: the policy
+// would leave it out (a Pro Track README's pictures are shown from GitHub).
+for (const f of files.filter((f) => f.endsWith('.html'))) {
+  const html = readFileSync(join(dist, f), 'utf8');
+  const remote = /<img\b[^>]*\ssrc="(https?:[^"]*)"/.exec(html)?.[1];
+  if (html.includes('<meta http-equiv="Content-Security-Policy"') && !remote) continue;
+  console.error(`finish-build: ${f} ${remote ? `shows ${remote}, which its Content-Security-Policy blocks` : 'has no Content-Security-Policy'}`);
+  process.exit(1);
+}
 
 // Lighthouse's script budget only sees the page's own scripts, so the worker gets its own budget
 // (Python itself, Pyodide, isn't in it: the worker downloads it from engine/). Most of the worker is
