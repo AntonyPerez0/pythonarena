@@ -6,7 +6,7 @@ This folder holds the course: `course.yaml` (every planned module, in order, wit
 
 The lesson content in this folder is licensed under [Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International](https://creativecommons.org/licenses/by-nc-sa/4.0/) (CC BY-NC-SA 4.0); the full legal code is in [LICENSE](LICENSE).
 
-The course follows the order and topics of the [Python Programming MOOC 2026](https://programming-26.mooc.fi) by Erkki Kaila, Antti Laaksonen, Matti Luukkainen and contributors, Agile Education Research group, University of Helsinki, licensed under CC BY-NC-SA 4.0. The MOOC section titles in `course.yaml` come from that course. The explanations, examples, exercises, hints and solutions are written for Python Arena; no MOOC text, exercise statements, templates, tests or images are copied. Python Arena is not affiliated with or endorsed by the University of Helsinki or MOOC.fi.
+The course follows the order and topics of the [Python Programming MOOC 2026](https://programming-26.mooc.fi) by Erkki Kaila, Antti Laaksonen, Matti Luukkainen and contributors, Agile Education Research group, University of Helsinki, licensed under CC BY-NC-SA 4.0. The MOOC section titles in `course.yaml` come from that course. Some short pygame programs in modules 54 to 58 are adapted from the MOOC's examples, with changes. Everything else (explanations, examples, exercises, hints and solutions) is written for Python Arena; no MOOC text, exercise statements, templates, tests or images are copied. Python Arena is not affiliated with or endorsed by the University of Helsinki or MOOC.fi.
 
 ## How a module is checked
 

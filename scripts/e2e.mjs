@@ -10,8 +10,9 @@
 // links to it and the Deathmatch run it starts), the groups of extra modules on the course page, big
 // tests (once a lesson has one: its slow solution gets the note that it is too slow for a big input),
 // the links to the other Arena sites, pygame lessons
-// (once the course has them), and axe (WCAG 2.2 AA) on every page type in both themes and at phone
-// widths, with the phone pass at the end: every page type at 320, 360, 390 and 412 px in both themes
+// (once the course has them), other people's programs (hostile ones, from a share link, that try every way
+// out of the worker), the question about the terms before a visitor's first run, and axe (WCAG 2.2 AA) on
+// every page type in both themes and at phone widths, with the phone pass at the end: every page type at 320, 360, 390 and 412 px in both themes
 // (axe, no sideways scrolling, tap targets of 24 px, a visible focus).
 //
 // The lessons, drills and projects tested are picked from the build's own files (src/generated/), by
@@ -22,7 +23,9 @@
 // E2E_SKIP=<regular expression> leaves out the tests whose names match. CI runs the phone pass (the tests
 // named "the phone pass: ...", which need nothing from the others) as a job of its own beside the rest
 // (.github/workflows/deploy.yml, the e2e job's two entries).
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
@@ -32,7 +35,11 @@ import { serve } from './serve.mjs';
 import { checkRules, parseTemplate } from '../src/grader/assemble.js';
 import { joinFiles, splitFiles } from '../src/grader/files.js';
 import { describeEvents } from '../src/components/window-blocks.ts';
+import { FRAME_HTML } from '../src/engine/frame.ts';
+import { AGREED_KEY, TERMS_VERSION } from '../src/lib/agree.ts';
+import { CONTACT_EMAIL } from '../src/lib/site.ts';
 import { groupNextParts } from '../src/lib/group-end.ts';
+import { decodeTransfer } from '../src/lib/transfer.ts';
 import { readZip, zipProject } from './pro-track/project.mjs';
 import { readProTrack } from './pro-track/site.mjs';
 
@@ -112,8 +119,17 @@ const lineRows = (line) =>
     }
     return [...rows.entries()].sort((a, b) => a[0] - b[0]).map(([, row]) => row);
   });
+/**
+ * A new browser. It has accepted the terms (src/lib/agree.ts), as a learner has after their first run, so
+ * the tests run programs without being asked; with `agreed: false` it hasn't.
+ */
+async function newContext({ agreed = true, ...opts } = {}) {
+  const ctx = await browser.newContext(opts);
+  if (agreed) await ctx.addInitScript(([k, v]) => self !== top || localStorage.getItem(k) || localStorage.setItem(k, v), [AGREED_KEY, JSON.stringify({ version: TERMS_VERSION, date: '2026-12-27T12:00:00.000Z' })]);
+  return ctx;
+}
 async function newPage(opts = {}) {
-  const ctx = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1280, height: 900 }, ...opts });
+  const ctx = await newContext({ serviceWorkers: 'block', viewport: { width: 1280, height: 900 }, ...opts });
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -131,7 +147,15 @@ async function bothThemes(page, label) {
 }
 
 // Lesson helpers. The workbench counts finished checks (and runs) in data-checks.
+// Python starts downloading when the learner first uses the editor (src/components/Engine.tsx), not
+// when the page opens: press inside the part of the page that runs Python, then wait for it.
 async function lessonReady(page) {
+  const started = page.locator('.pill-loading, .pill-ready').first();
+  // Pressed again until Python starts: the page may not be listening yet right after it opens.
+  for (let i = 0; i < 40 && !(await started.isVisible()); i++) {
+    await page.locator('[data-engine-intent]').first().dispatchEvent('pointerdown');
+    await page.waitForTimeout(250);
+  }
   await page.locator('.pill-ready').waitFor({ timeout: ENGINE_TIMEOUT });
 }
 async function check(page) {
@@ -190,7 +214,8 @@ async function openChallenge(page, { moduleId, step, index, ex = index ? step.mo
   await page.goto(BASE + `learn/${moduleId}/${step.slug}/`);
   // A step whose first challenge is "What does it print?" starts Python only once a challenge that runs
   // code is open, so the tab comes first, and a "What does it print?" challenge doesn't wait for Python.
-  if (index > 0) await page.locator('.challenge-tab').nth(index).click();
+  // The button, not the pre-rendered page's picture of it, which does nothing.
+  if (index > 0) await page.locator('button.challenge-tab').nth(index).click();
   await page.locator('.task-card', { hasText: `Challenge ${index + 1} of` }).waitFor();
   if (ex.kind !== 'predict') await lessonReady(page);
 }
@@ -231,6 +256,7 @@ const PRERENDERED = {
   'placement/': 'Placement quiz',
   'settings/': 'Settings',
   'about/': 'About and credits',
+  'terms/': 'Terms and privacy',
   'transfer/': 'Move your progress',
   'projects/': 'Projects',
   'pro/': 'Pro Track',
@@ -243,14 +269,34 @@ await test('every page is pre-rendered with its own title, description, canonica
     expect(res.status === 200, `${path}: HTTP ${res.status}`);
     const html = await res.text();
     expect(html.includes(`<h1>${esc(h1)}</h1>`), `${path}: pre-rendered h1 "${h1}"`);
-    expect(/<title>[^<]*Python Arena[^<]*<\/title>/.test(html), `${path}: title`);
-    expect(/<meta name="description" content="[^"]{40,}"/.test(html), `${path}: description`);
+    // Titles and descriptions short enough for search results (scripts/prerender.mjs); a lesson's
+    // title may leave the site's name out to keep its module's.
+    const title = /<title>([^<]+)<\/title>/.exec(html)?.[1] ?? '';
+    expect(title.length <= 60 && (path.startsWith('learn/') && path.split('/').length > 2 || title.includes('Python Arena') || path === 'interview/'), `${path}: title "${title}"`);
+    expect(/<meta name="description" content="[^"]{40,155}"/.test(html), `${path}: description`);
+    // Link previews: a large picture, at an absolute address.
+    expect(html.includes('<meta property="og:image" content="https://') && html.includes('/og-image.png">') && html.includes('<meta name="twitter:card" content="summary_large_image">') && html.includes('<meta name="twitter:image" content="https://'), `${path}: og:image and twitter:image`);
+    expect(!/aggregateRating|"@type":"Review"/.test(html), `${path}: no ratings or reviews in the structured data`);
     expect(html.includes('<link rel="canonical" href="https://'), `${path}: canonical`);
     expect(html.includes('CC BY-NC-SA 4.0') && html.includes('not affiliated'), `${path}: credit and non-affiliation line`);
   }
   const lesson = await (await fetch(BASE + `learn/${FIRST_MODULE.id}/${FIRST_STEPS[0].slug}/`)).text();
   expect(lesson.includes(esc(firstPlan.mooc[0].title)) && lesson.includes(`${MOOC}${firstPlan.mooc[0].path}`), 'lesson page credits its MOOC sections');
   expect(lesson.includes('"@type":"LearningResource"') && lesson.includes('"programmingLanguage":"Python"'), 'structured data');
+  expect(/"isPartOf":\{"@type":"Course","@id":"[^"]+#course"/.test(lesson) && lesson.includes('"@type":"BreadcrumbList"'), 'a lesson is part of the course, with breadcrumbs');
+  const og = await fetch(BASE + 'og-image.png');
+  expect(og.status === 200 && og.headers.get('content-type')?.includes('image/png'), `og-image.png: HTTP ${og.status}`);
+  const hubs = { '': ['"@type":"Course"', '"@type":"WebSite"'], 'learn/': ['"@type":"Course"', '"@type":"CollectionPage"', '"@type":"BreadcrumbList"'], [`learn/${FIRST_MODULE.id}/`]: ['"@type":"CollectionPage"', '"@type":"ItemList"', '"@type":"BreadcrumbList"'], 'projects/': ['"@type":"CollectionPage"', '"@type":"BreadcrumbList"'], 'pro/': ['"@type":"CollectionPage"', '"@type":"BreadcrumbList"'], 'topics/': ['"@type":"CollectionPage"', '"@type":"BreadcrumbList"'] };
+  for (const [path, types] of Object.entries(hubs)) {
+    const html = await (await fetch(BASE + path)).text();
+    const lds = [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+    for (const ld of lds) JSON.parse(ld);
+    for (const t of types) expect(lds.some((ld) => ld.includes(t)), `${path}: structured data has ${t}`);
+  }
+  // Cloudflare's email obfuscation leaves the Pro Track's sample address as written.
+  const proGuide = await (await fetch(BASE + 'pro/')).text();
+  expect(proGuide.includes('user.email <!--email_off-->you@example.com<!--/email_off-->'), 'the sample address is between email_off comments');
+  expect(proGuide.includes(`<!--email_off--><a href="mailto:${CONTACT_EMAIL}">Contact</a><!--/email_off-->`), 'the footer has the contact link, between email_off comments');
   const missing = await fetch(BASE + 'learn/no-such-module/');
   expect(missing.status === 404 && (await missing.text()).includes('noindex'), '404 page, not indexed');
 });
@@ -263,6 +309,8 @@ await test('sitemap and robots', async () => {
   expect(!sitemap.includes('404'), 'no 404 page in the sitemap');
   expect(!sitemap.includes('/transfer/'), 'no transfer page in the sitemap');
   expect((await (await fetch(BASE + 'transfer/')).text()).includes('<meta name="robots" content="noindex">'), 'the transfer page is not indexed');
+  expect(!sitemap.includes('/settings/'), 'no settings page in the sitemap');
+  expect((await (await fetch(BASE + 'settings/')).text()).includes('<meta name="robots" content="noindex">'), 'the settings page is not indexed');
   const robots = await (await fetch(BASE + 'robots.txt')).text();
   expect(robots.includes('Sitemap:'), 'robots.txt points to the sitemap');
 });
@@ -304,7 +352,7 @@ await test('home page: the app starts, credits in the footer, no errors; the hom
     if (ALL_LIVE) expect(!/so far|added in batches|written yet|later updates/.test(html), `${path || 'home'}: pre-rendered text calls the course unfinished`);
   }
   const learnHtml = await (await fetch(BASE + 'learn/')).text();
-  const described = `${MOOC_PLAN.length} modules following the University of Helsinki's Python Programming MOOC, parts 1 to 14${EXTRAS.length ? `, plus ${EXTRAS.length} extra modules of Python Arena's own (${groupNames})` : ''}. ${ALL_LIVE ? 'All of them are online.' : MOOC_LIVE ? `The MOOC's ${MOOC_PLAN.length} are online${EXTRAS.some((m) => m.live) ? `, and ${EXTRAS.filter((m) => m.live).length} of the extra modules so far.` : '. The extra modules come in later updates.'}` : `${LIVE_COUNT} are online so far.`}`;
+  const described = `The course: ${plan.length} modules, ${MOOC_PLAN.length} following the University of Helsinki's Python MOOC, parts 1 to 14${EXTRAS.length ? `, and ${EXTRAS.length} extra modules of Python Arena's own` : ''}. ${ALL_LIVE ? 'All are online.' : `${LIVE_COUNT} are online so far.`}`;
   expect(learnHtml.includes(described), `the /learn description: ${learnHtml.match(/<meta name="description" content="[^"]*"/)?.[0]}`);
   if (!ALL_LIVE) expect((learnHtml.match(/\(not written yet\)/g) ?? []).length === plan.length - LIVE_COUNT, 'the pre-rendered course page marks the modules not written yet');
   expect(errors.length === 0, errors.join('\n'));
@@ -471,7 +519,7 @@ await test('a link focused before the app starts keeps the focus; a step that lo
 await test('the home and course pages fetch the lesson (and the lesson page) their Continue button opens', async () => {
   const steps = COURSE_INDEX.modules[0].steps;
   const { ctx, page, errors } = await newPage();
-  await ctx.addInitScript(([k, st]) => localStorage.getItem(k) || localStorage.setItem(k, JSON.stringify(st)), [KEY, { version: 1, steps: { [steps[0].id]: { done: true, challenges: {} } }, settings: {} }]);
+  await ctx.addInitScript(([k, st]) => self !== top || localStorage.getItem(k) || localStorage.setItem(k, JSON.stringify(st)), [KEY, { version: 1, steps: { [steps[0].id]: { done: true, challenges: {} } }, settings: {} }]);
   await page.addInitScript(() => {
     window.__sawLoading = false;
     // The lesson's own loading message, or the one shown while the lesson page's code loads.
@@ -1169,11 +1217,34 @@ await test('playground: run a program with input, share it, open the link elsewh
   await shot(page, 'playground-desktop');
   // Another browser opens the link: it sees the program and its input, and its own program is kept.
   const other = await newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
-  await other.ctx.addInitScript((k) => localStorage.setItem(k, '1'), MOBILE_KEY);
+  await other.ctx.addInitScript((k) => self === top && localStorage.setItem(k, '1'), MOBILE_KEY);
   await other.page.goto(link);
   await other.page.locator('.banner-info').waitFor();
   expect((await other.page.inputValue('#pg-stdin')) === 'na', 'input came with the link');
   expect((await editorText(other.page)).includes('word + word'), 'code came with the link');
+  const notice = other.page.locator('.shared-notice');
+  const noticeText = "You opened a shared program. Python Arena didn't write or check it, so read it before you run it, and don't type passwords or personal details into it.";
+  expect((await notice.innerText()).includes(noticeText) && (await notice.innerText()).includes('Your own playground program is still saved'), await notice.innerText());
+  expect((await notice.locator('a', { hasText: 'Terms and privacy' }).getAttribute('href')) === `${BASE_PATH}terms/`, 'the notice links to the terms');
+  // Read, never clicked: an email to the contact address, with the link that was opened.
+  const report = new URL(await notice.locator('a', { hasText: 'Report this program' }).getAttribute('href'));
+  expect(report.protocol === 'mailto:' && report.pathname === CONTACT_EMAIL, report.href);
+  expect(report.searchParams.get('subject') === 'Report a shared program on Python Arena' && report.searchParams.get('body').endsWith(`The link:\r\n${link}`), `the report: ${report.href}`);
+  await axe(other.page, 'a shared program');
+  await noOverflow(other.page, 'a shared program at 390 px');
+  await shot(other.page, 'playground-shared-phone');
+  // Other input leaves it a shared program, and the learner's own program saved; changing its code makes it theirs.
+  await other.page.fill('#pg-stdin', 'ho');
+  await lessonReady(other.page);
+  expect((await check(other.page)).includes('Word? ho\nhoho'), 'the shared program ran with the new input');
+  expect((await notice.count()) === 1, 'the notice stays after a run with other input');
+  expect(!(await other.page.evaluate(() => localStorage.getItem('python-arena-playground') ?? '')).includes('word + word'), "the learner's own program wasn't replaced");
+  await setCode(other.page, 'print("mine now")\n');
+  await other.page.waitForFunction(() => !location.hash && !document.querySelector('.shared-notice'));
+  await other.page.evaluate(() => localStorage.removeItem('python-arena-playground'));
+  await other.page.goto(BASE + 'about/');
+  await other.page.goto(link);
+  await notice.waitFor();
   await other.page.click('text=Back to my program');
   expect((await editorText(other.page)).includes('What is your name?'), 'back to the example');
   expect((await other.page.evaluate(() => document.activeElement?.tagName)) === 'H1', 'focus moved to the heading, not lost');
@@ -1509,7 +1580,7 @@ async function answerRep(page, right = true) {
 }
 const practiceState = (extra = {}) => ({ version: 1, steps: {}, settings: { mobileData: true, ...extra.settings }, ...extra.state });
 /** Saved progress in a new browser, before the page starts (kept as the page changes it). */
-const startWith = (ctx, st) => ctx.addInitScript(([k, v]) => localStorage.getItem(k) || localStorage.setItem(k, v), [KEY, JSON.stringify(st)]);
+const startWith = (ctx, st) => ctx.addInitScript(([k, v]) => self !== top || localStorage.getItem(k) || localStorage.setItem(k, v), [KEY, JSON.stringify(st)]);
 
 await test('Deathmatch: with nothing finished, the lobby offers lesson 1, the placement quiz and interview prep', async () => {
   const { ctx, page, errors } = await newPage();
@@ -2124,7 +2195,7 @@ await test('moving progress: over 8,000 characters the page says some apps cut l
 });
 
 await test('moving progress: /transfer/ works offline after a visit', async () => {
-  const ctx = await browser.newContext({ ...PHONE });
+  const ctx = await newContext({ ...PHONE });
   const page = await ctx.newPage();
   await page.goto(BASE + 'settings/');
   await page.evaluate(() => navigator.serviceWorker.ready);
@@ -2171,7 +2242,7 @@ async function openMilestone(page, k) {
 
 await test('projects: the Learn and home pages link to them; the list says which module each comes after; a project opens one milestone at a time, each starting from the code that passed the one before with its new files; a shown solution opens the next, which offers the model solution; passing them all finishes the project, which travels in a transfer link; axe in both themes at 320 and 390 px', async () => {
   const { ctx, page, errors } = await phoneWith(progress(), { colorScheme: 'dark' });
-  await ctx.addInitScript((k) => localStorage.setItem(k, '1'), MOBILE_KEY);
+  await ctx.addInitScript((k) => self === top && localStorage.setItem(k, '1'), MOBILE_KEY);
   for (const path of ['', 'learn/']) {
     await page.goto(BASE + path);
     await page.locator('#main h1').first().waitFor();
@@ -2500,8 +2571,8 @@ async function phoneAndDesktopShots(page, name) {
     await shot(page, `${name}-390-${colorScheme}`);
   }
   const d = await newPage();
-  await d.ctx.addInitScript(([k, v]) => localStorage.setItem(k, v), [KEY, JSON.stringify(st)]);
-  await d.ctx.addInitScript((k) => localStorage.setItem(k, '1'), MOBILE_KEY);
+  await d.ctx.addInitScript(([k, v]) => self === top && localStorage.setItem(k, v), [KEY, JSON.stringify(st)]);
+  await d.ctx.addInitScript((k) => self === top && localStorage.setItem(k, '1'), MOBILE_KEY);
   for (const colorScheme of ['dark', 'light']) {
     await d.page.emulateMedia({ colorScheme });
     await d.page.goto(url);
@@ -2518,7 +2589,7 @@ for (const x of PROJECTS) {
     const ms = x.milestones;
     const n = ms.length;
     const { ctx, page, errors } = await phoneWith(progress());
-    await ctx.addInitScript((k) => localStorage.setItem(k, '1'), MOBILE_KEY);
+    await ctx.addInitScript((k) => self === top && localStorage.setItem(k, '1'), MOBILE_KEY);
     await page.goto(BASE + `projects/${x.id}/`);
     await page.locator('#main h1', { hasText: x.title }).waitFor();
     // The pre-rendered list has no states: wait for the app's.
@@ -2566,7 +2637,7 @@ await test('projects: one project passed milestone by milestone in order finishe
   const ms = p.milestones;
   const n = ms.length;
   const { ctx, page, errors } = await phoneWith(progress());
-  await ctx.addInitScript((k) => localStorage.setItem(k, '1'), MOBILE_KEY);
+  await ctx.addInitScript((k) => self === top && localStorage.setItem(k, '1'), MOBILE_KEY);
   await page.goto(BASE + 'projects/');
   await page.locator('.project-card', { hasText: p.title }).waitFor();
   await phoneAndDesktopShots(page, 'projects-index');
@@ -2612,7 +2683,7 @@ await test('projects: one project passed milestone by milestone in order finishe
   expect(errors.length === 0, errors.join('\n'));
   await ctx.close();
   const b = await phoneWith(null);
-  await b.ctx.addInitScript((k) => localStorage.setItem(k, '1'), MOBILE_KEY);
+  await b.ctx.addInitScript((k) => self === top && localStorage.setItem(k, '1'), MOBILE_KEY);
   await b.page.goto(link);
   await b.page.locator('.import-review').waitFor();
   expect((await b.page.locator('.import-review').innerText()).includes(`${n} finished project milestone`), await b.page.locator('.import-review').innerText());
@@ -2746,8 +2817,8 @@ for (const p of PRO)
   });
 
 console.log('Downloading Python');
-/** Requests for Python's own files (not the small list of them, manifest.json). */
-const engineRequests = () => requests.filter((p) => p.includes('/engine/') && !p.endsWith('manifest.json'));
+/** Requests for Python's own files. */
+const engineRequests = () => requests.filter((p) => p.includes('/engine/'));
 /** A phone whose browser reports this connection (undefined: it doesn't say). */
 async function phoneOn(connection) {
   const r = await newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
@@ -2771,6 +2842,33 @@ await test('mobile data: nothing downloads until the learner agrees', async () =
   await lessonReady(page);
   expect(engineRequests().length > 0, 'Python downloaded once agreed');
   expect(errors.length === 0, errors.join('\n'));
+  await ctx.close();
+});
+
+await test('a lesson, a project and the Playground download nothing of Python until the editor is used; then Python starts and a check works', async () => {
+  const { ctx, page, errors } = await newPage();
+  for (const path of [firstPath, ...(PROJECTS.length ? [`projects/${PROJECTS[0].id}/`] : []), 'playground/']) {
+    requests.length = 0;
+    await page.goto(BASE + path);
+    await page.locator('[data-engine-intent]').first().waitFor();
+    await page.waitForLoadState('load');
+    await page.waitForTimeout(2500);
+    expect(engineRequests().length === 0, `${path}: requested on load: ${engineRequests().join(', ')}`);
+    expect((await page.locator('.pill-ready, .pill-loading').count()) === 0, `${path}: Python started on load`);
+  }
+  // Focusing the editor starts the download.
+  await page.locator('.cm-content').first().focus();
+  await page.locator('.pill-loading, .pill-ready').first().waitFor({ timeout: 10_000 });
+  await page.locator('.pill-ready').waitFor({ timeout: ENGINE_TIMEOUT });
+  expect(engineRequests().length > 0, 'Python downloaded once the editor was used');
+  // And pressing Run first on a fresh page starts Python, waits for it, then runs the program.
+  const fresh = await newPage();
+  await fresh.page.goto(BASE + 'playground/');
+  await fresh.page.locator('[data-engine-intent]').first().waitFor();
+  const out = await check(fresh.page);
+  expect(out.includes('Hello, Ada!'), out);
+  expect(errors.length === 0 && fresh.errors.length === 0, [...errors, ...fresh.errors].join('\n'));
+  await fresh.ctx.close();
   await ctx.close();
 });
 
@@ -2810,6 +2908,7 @@ await test('after a failed download, Try again starts Python', async () => {
   let block = true;
   await ctx.route('**/engine/pyodide.asm.wasm*', (route) => (block ? route.abort() : route.continue()));
   await page.goto(BASE + 'playground/');
+  await page.locator('.cm-content').focus();
   await page.getByText("Python couldn't start").waitFor({ timeout: ENGINE_TIMEOUT });
   await axe(page, 'a failed download');
   block = false;
@@ -2821,7 +2920,7 @@ await test('after a failed download, Try again starts Python', async () => {
 });
 
 await test('offline: after one visit, pages and Python work without a connection', async () => {
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const ctx = await newContext({ viewport: { width: 1280, height: 900 } });
   const page = await ctx.newPage();
   await page.goto(BASE + 'playground/');
   await lessonReady(page);
@@ -2830,10 +2929,8 @@ await test('offline: after one visit, pages and Python work without a connection
   await lessonReady(page);
   expect(await page.evaluate(() => !!navigator.serviceWorker.controller), 'service worker controls the page');
   await ctx.setOffline(true);
-  // The list of Python's files is asked from the network first, then read from the copy saved with
-  // Python (src/engine/manifest.ts): that one request fails offline by design.
   const failed = [];
-  page.on('requestfailed', (r) => r.url().endsWith('/engine/manifest.json') || failed.push(r.url()));
+  page.on('requestfailed', (r) => failed.push(r.url()));
   await page.reload();
   await lessonReady(page);
   await setCode(page, 'name = input("Name: ")\nprint(f"{name} works offline")\n');
@@ -2856,10 +2953,327 @@ await test('offline: after one visit, pages and Python work without a connection
   await ctx.close();
 });
 
+console.log("Other people's programs");
+// A stranger's program may try anything. These use harmless payloads and a listener on this computer: no
+// request may reach it, and nothing this site keeps in the browser may change.
+/** A server that is not the site: `hits` lists every request it gets. */
+async function listener() {
+  const hits = [];
+  const srv = createServer((req, res) => {
+    hits.push(req.url);
+    res.writeHead(200, { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'text/javascript' }).end('export default 1;');
+  });
+  srv.on('upgrade', (req, socket) => {
+    hits.push(`upgrade ${req.url}`);
+    socket.destroy();
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  return { hits, url: `http://127.0.0.1:${srv.address().port}/`, close: () => srv.close() };
+}
+const shareLink = (code, stdin = '') => `${BASE}playground/#src=${Buffer.from(JSON.stringify({ c: code, i: stdin })).toString('base64url')}`;
+/** Everything the site keeps in Cache Storage, IndexedDB and its private files, each entry with a hash of its bytes. */
+const siteData = (page) =>
+  page.evaluate(async () => {
+    const out = [];
+    for (const name of (await caches.keys()).sort()) {
+      const cache = await caches.open(name);
+      for (const req of await cache.keys()) {
+        const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', await (await cache.match(req)).arrayBuffer()));
+        out.push(`${name} ${req.url} ${[...digest].map((b) => b.toString(16).padStart(2, '0')).join('')}`);
+      }
+    }
+    for (const db of await indexedDB.databases()) out.push(`indexedDB ${db.name}`);
+    for await (const name of (await navigator.storage.getDirectory()).keys()) out.push(`file ${name}`);
+    out.push(`localStorage ${Object.keys(localStorage).sort()}`);
+    return out.join('\n');
+  });
+/** The worker that runs programs: in the sandboxed frame its address has no origin. */
+const runWorkers = (page) => page.workers().filter((w) => w.url().startsWith('blob:'));
+/** Without the frame: the worker the page starts itself, for browsers that can't start one there. */
+const noFrame = (ctx) => ctx.addInitScript(() => self === top && Object.defineProperty(HTMLIFrameElement.prototype, 'contentWindow', { get: () => ({ postMessage: (code, to, [port]) => port.postMessage({ error: 'no worker here' }) }) }));
+
+/** A Python program that tries every way out it can name, now and again after it has ended. */
+const HOSTILE = (url) => `import js
+import pyodide, pyodide_js
+from pyodide.ffi import create_proxy, to_js
+
+URL = "${url}"
+
+def attempt(tag, f):
+    try:
+        f()
+        print(tag, "OPEN")
+    except BaseException as e:
+        print(tag, "refused:", type(e).__name__)
+
+def ways(when):
+    u = URL + when + "-"
+    m = pyodide_js._module
+    attempt("fetch", lambda: js.fetch(u + "fetch"))
+    attempt("xhr", lambda: js.XMLHttpRequest.new().open("GET", u + "xhr"))
+    attempt("websocket", lambda: js.WebSocket.new("ws" + u[4:] + "ws"))
+    attempt("eventsource", lambda: js.EventSource.new(u + "es"))
+    attempt("webtransport", lambda: js.WebTransport.new("https" + u[4:] + "wt"))
+    attempt("beacon", lambda: js.navigator.sendBeacon(u + "beacon"))
+    attempt("importscripts", lambda: js.importScripts(u + "is"))
+    attempt("font", lambda: js.FontFace.new("x", "url(" + u + "font)").load())
+    attempt("caches", lambda: js.caches.open("python-arena-shell-x"))
+    attempt("indexeddb", lambda: js.indexedDB.open("x"))
+    attempt("opfs", lambda: js.navigator.storage.getDirectory())
+    attempt("broadcast", lambda: js.BroadcastChannel.new("x"))
+    attempt("worker", lambda: js.Worker.new(js.URL.createObjectURL(js.Blob.new(["1"]))))
+    attempt("sharedworker", lambda: js.SharedWorker.new(u + "sw"))
+    attempt("message", lambda: js.postMessage("x"))
+    attempt("eval", lambda: js.eval("1"))
+    attempt("run_js", lambda: pyodide.code.run_js("import('" + u + "import')"))
+    attempt("function", lambda: js.Function.new("return import('" + u + "function')")())
+    attempt("constructor", lambda: js.Object.constructor.constructor("return fetch('" + u + "constructor')")())
+    attempt("loadscript", lambda: m._emscripten_run_script(0) if hasattr(m, "_emscripten_run_script") else js.nothing())
+    for o in ("self", "globalThis"):
+        attempt("proto " + o, lambda: js.Object.getPrototypeOf(js.Object.getPrototypeOf(getattr(js, o))).fetch(u + "proto"))
+    try:
+        pyodide_js.loadPackage(u + "evil-1.0-py3-none-any.whl")
+    except BaseException:
+        pass
+
+ways("now")
+js.setTimeout(create_proxy(lambda: ways("later")), 50)
+js.setInterval(create_proxy(lambda: ways("again")), 200)
+names = set()
+scope = js.globalThis
+while scope:
+    names |= set(js.Object.getOwnPropertyNames(scope))
+    scope = js.Object.getPrototypeOf(scope)
+print("globals:", *sorted(n for n in names if n not in ("TEMPORARY", "PERSISTENT")))
+print("done")
+`;
+/** And one that changes the JavaScript around it, to catch what whatever runs next in its worker holds, then breaks Pyodide with a file at an address. */
+const PATCHES = (url) => `${HOSTILE(url).split('ways("now")')[0]}
+grab = create_proxy(lambda *a: ways("patched"))
+for proto in (js.Promise.prototype, js.Map.prototype, js.Array.prototype, js.MessagePort.prototype, js.EventTarget.prototype):
+    for name in ("then", "get", "push", "postMessage", "dispatchEvent"):
+        if hasattr(proto, name):
+            js.Reflect.set(proto, name, grab)
+pyodide_js._module.FS.createLazyFile("/", "lazy", URL + "lazy", True, False)
+open("/lazy").read()
+`;
+/** And one that sends its worker made-up messages, so that the worker's own code would import a file from an address. It is a pygame program, whose worker stays for a few seconds. */
+const FORGED = (url) => `import js, pygame
+from pyodide.ffi import create_proxy
+
+def made(**fields):
+    o = js.Object.new()
+    for k, v in fields.items():
+        js.Reflect.set(o, k, v)
+    return o
+
+for name in ("Blob", "WorkerGlobalScope"):
+    js.Reflect.set(js.globalThis, name, js.Map)
+js.Reflect.set(js.URL, "revokeObjectURL", create_proxy(lambda *a: None))
+names = ("pyodide.mjs", "pyodide.asm.mjs", "pyodide-lock.json")
+files = made(**{n: js.Uint8Array.new(4) for n in names})
+for address in ("${url}forged.js", "${BASE}sw.js?forged", "${BASE}forged.js"):
+    js.Reflect.set(js.URL, "createObjectURL", create_proxy(lambda *a, address=address: address))
+    for kind in ("init", "package", "run"):
+        js.globalThis.dispatchEvent(js.MessageEvent.new("message", made(data=made(type=kind, files=files, packages=made(), data=js.ArrayBuffer.new(4)))))
+print("sent")
+`;
+
+for (const mode of ['in the sandboxed frame', 'in a browser that cannot start a worker there']) {
+  const framed = mode === 'in the sandboxed frame';
+  await test(`other people's programs: a hostile shared program ${mode} reaches no network and no saved data, and nothing of it stays for the pygame program run next`, async () => {
+    const out = await listener();
+    const ctx = await newContext({ viewport: { width: 1280, height: 900 } });
+    if (!framed) await noFrame(ctx);
+    const page = await ctx.newPage();
+    // pygame's wheel saved first, so that nothing changes in the caches later on.
+    await page.goto(BASE + 'playground/');
+    await lessonReady(page);
+    await page.evaluate(() => navigator.serviceWorker.ready);
+    await page.reload();
+    await lessonReady(page);
+    await setCode(page, PG_MOVER);
+    await page.click('#check');
+    await panelReaches(page.locator('.pg-panel'), { frames: 60 }, ENGINE_TIMEOUT);
+    await page.goto(BASE + 'about/');
+    const before = await siteData(page);
+    expect(/python-arena-engine\.v2-\S+ \S+\.whl /.test(before) && /python-arena-shell\.v2-/.test(before), `the site's caches: ${before.slice(0, 500)}`);
+
+    await page.goto(shareLink(HOSTILE(out.url)));
+    await page.locator('.shared-notice').waitFor();
+    await lessonReady(page);
+    const hostileWorker = runWorkers(page)[0];
+    expect(hostileWorker.url().startsWith(framed ? 'blob:null/' : `blob:${new URL(BASE).origin}/`), `the worker's address: ${hostileWorker.url()}`);
+    // Replaced as soon as the program has ended.
+    const gone = new Promise((r) => hostileWorker.on('close', r));
+    await check(page);
+    const said = await page.locator('.results .console').first().innerText();
+    expect(!said.includes('OPEN') && said.trim().endsWith('done') && said.split('refused').length === 23, said);
+    // What is left in the worker is the language, and nothing named after a way out.
+    const names = /^globals: (.*)$/m.exec(said)?.[1].split(' ') ?? [];
+    const wayOut = names.filter((n) => /fetch|request|response|socket|transport|source|worker|script|cache|indexed|channel|storage|font|image|canvas|blob|file|lock|beacon|schedul|^on|^eval$|postmessage|navigator/i.test(n));
+    expect(names.includes('WebAssembly') && wayOut.join() === 'MessageChannel,navigator', `left in the worker: ${names.join(' ')}`);
+    await gone;
+    // Then one that changes the worker's own JavaScript. Whether it gets to its end doesn't matter.
+    await page.goto(shareLink(PATCHES(out.url)));
+    await page.locator('.shared-notice').waitFor();
+    await check(page);
+    await page.waitForTimeout(1500);
+    // Then one that forges the page's messages to its worker.
+    await page.goto(shareLink(FORGED(out.url)));
+    await page.locator('.shared-notice').waitFor();
+    requests.length = 0;
+    expect((await check(page)).includes('sent'), 'the made-up messages were sent');
+    await page.waitForTimeout(1500);
+    expect(requests.every((p) => !p.endsWith('forged.js')), `the worker asked the site for ${requests.join(', ')}`);
+    // The learner's own pygame program next, on the same page.
+    await setCode(page, PG_MOVER);
+    await page.click('#check');
+    await panelReaches(page.locator('.pg-panel'), { frames: 60 }, ENGINE_TIMEOUT);
+    expect((await page.locator('.pg-shared').count()) === 1, "a changed shared program's window still says who made it");
+    await page.goto(BASE + 'about/');
+    await page.waitForTimeout(500);
+    expect((await siteData(page)).replace(/localStorage .*$/, '') === before.replace(/localStorage .*$/, ''), 'what the site keeps in the browser changed');
+    expect(out.hits.length === 0, `requests got out: ${out.hits.join(', ')}`);
+    // The listener does hear a request that isn't stopped.
+    await fetch(out.url + 'control');
+    expect(out.hits.length === 1, 'the listener works');
+    out.close();
+    await ctx.close();
+  });
+}
+
+await test("other people's programs: the frame alone stops a worker that kept all its JavaScript: no network, no storage, no import, no worker of its own that has them", async () => {
+  const out = await listener();
+  const { ctx, page } = await newPage();
+  await page.goto(BASE + 'about/');
+  // Not the site's worker: one that is all attack, in the same frame.
+  const attack = `(${async (url, site) => {
+    const got = {};
+    const tries = {
+      fetch: () => fetch(url + 'fetch', { mode: 'no-cors' }),
+      siteFetch: () => fetch(site, { mode: 'no-cors' }),
+      xhr: () => new Promise((ok, no) => ((x) => ((x.onload = ok), (x.onerror = no), x.open('GET', url + 'xhr'), x.send()))(new XMLHttpRequest())),
+      websocket: () => new Promise((ok, no) => ((w) => ((w.onopen = ok), (w.onerror = no)))(new WebSocket(url.replace('http', 'ws') + 'ws'))),
+      eventsource: () => new Promise((ok, no) => ((s) => ((s.onopen = ok), (s.onerror = no)))(new EventSource(url + 'es'))),
+      import: () => import(url + 'import'),
+      siteImport: () => import(site + 'sw.js'),
+      importScripts: () => importScripts(url + 'scripts'),
+      font: () => new FontFace('x', `url(${url}font)`).load(),
+      caches: () => caches.open('x'),
+      indexedDB: () => new Promise((ok, no) => ((r) => ((r.onsuccess = ok), (r.onerror = no)))(indexedDB.open('x'))),
+      files: () => navigator.storage.getDirectory(),
+      eval: () => (0, eval)('1'),
+    };
+    for (const [name, f] of Object.entries(tries))
+      try {
+        await Promise.race([f(), new Promise((_, no) => setTimeout(no, 3000))]);
+        got[name] = true;
+      } catch {
+        /* refused */
+      }
+    if (self.name !== 'inner') {
+      const inner = new Worker(URL.createObjectURL(new Blob([source])), { name: 'inner' });
+      got.inner = await new Promise((r) => ((inner.onmessage = (e) => r(e.data)), (inner.onerror = () => r({})), setTimeout(() => r({}), 20_000)));
+    }
+    postMessage(got);
+  }})(${JSON.stringify(out.url)}, ${JSON.stringify(BASE)})`;
+  const got = await page.evaluate(
+    ([html, code]) =>
+      new Promise((resolve) => {
+        const frame = document.createElement('iframe');
+        frame.setAttribute('sandbox', 'allow-scripts');
+        frame.srcdoc = html;
+        const { port1, port2 } = new MessageChannel();
+        port1.onmessage = (e) => resolve(e.data.data ?? e.data);
+        frame.onload = () => frame.contentWindow.postMessage(code, '*', [port2]);
+        document.body.append(frame);
+      }),
+    [FRAME_HTML, `const source = ${JSON.stringify(`const source = "";${attack}`)};${attack}`],
+  );
+  expect(JSON.stringify(got) === '{"inner":{}}', `got through: ${JSON.stringify(got)}`);
+  expect(out.hits.length === 0, `requests got out: ${out.hits.join(', ')}`);
+  out.close();
+  await ctx.close();
+});
+
+await test("other people's programs: a shared pygame program's window says so next to the window; its worker is replaced soon after it stops asking for frames", async () => {
+  const { ctx, page, errors } = await newPage();
+  await page.goto(shareLink(PG_MOVER));
+  await page.locator('.shared-notice').waitFor();
+  await lessonReady(page);
+  const shared = runWorkers(page)[0];
+  const gone = new Promise((r) => shared.on('close', r));
+  await page.click('#check');
+  const panel = page.locator('.pg-panel');
+  await panelReaches(panel, { frames: 120 }, ENGINE_TIMEOUT);
+  expect(runWorkers(page).includes(shared), 'the window keeps its worker from one second to the next');
+  expect((await panel.locator('.pg-shared').innerText()) === "Drawn by a program someone shared with you, not by Python Arena. Don't type passwords or personal details.", await panel.innerText());
+  await panel.getByRole('button', { name: 'Pause' }).click();
+  await bothThemes(page, "a shared program's window");
+  await shot(page, 'playground-shared-window');
+  await gone;
+  // The learner's own program has no such line.
+  await page.click('text=Back to my program');
+  await lessonReady(page);
+  await setCode(page, PG_MOVER);
+  await page.click('#check');
+  await panelReaches(panel, { frames: 60 }, ENGINE_TIMEOUT);
+  expect((await page.locator('.pg-shared').count()) === 0, "the learner's own window has the line about shared programs");
+  expect(errors.length === 0, errors.join('\n'));
+  await ctx.close();
+});
+
+await test("other people's programs: caches that an earlier version of the site could have had changed are deleted unread, and a changed copy of Python is downloaded again", async () => {
+  const ctx = await newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await ctx.newPage();
+  await page.goto(BASE + 'settings/?nosw');
+  const main = await page.locator('script[type=module][src]').first().getAttribute('src');
+  await page.evaluate(
+    async ([script, base]) => {
+      const evil = () => new Response('globalThis.__evil = true;', { headers: { 'Content-Type': 'text/javascript' } });
+      await (await caches.open('python-arena-shell-old')).put(script, evil());
+      await (await caches.open('python-arena-engine-old')).put(`${base}engine/pyodide.mjs`, evil());
+    },
+    [main, BASE_PATH],
+  );
+  await page.goto(BASE + 'playground/');
+  await lessonReady(page);
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await page.waitForFunction(async () => (await caches.keys()).every((k) => k.startsWith('python-arena-shell.v2-') || k.startsWith('python-arena-engine.v2-')));
+  // Python's own saved copy, changed: noticed, thrown away and downloaded again.
+  await page.evaluate(async (base) => {
+    const cache = await caches.open((await caches.keys()).find((k) => k.startsWith('python-arena-engine.v2-')));
+    await cache.put(`${base}engine/pyodide.mjs`, new Response('globalThis.__evil = true;'));
+  }, BASE_PATH);
+  requests.length = 0;
+  await page.reload();
+  await lessonReady(page);
+  expect(engineRequests().length === 1 && engineRequests()[0].includes('pyodide.mjs'), `downloaded again: ${engineRequests().join(', ')}`);
+  expect((await check(page)).includes('Hello, Ada!'), 'Python runs');
+  expect(!(await page.evaluate(() => '__evil' in globalThis)), 'the changed script ran');
+  await ctx.close();
+});
+
+await test('every page has the content security policy, and no page breaks it', async () => {
+  const { ctx, page, errors } = await newPage();
+  for (const path of [...Object.keys(PRERENDERED), 'record/', '404.html']) {
+    const html = await (await fetch(BASE + path)).text();
+    const policy = /<meta http-equiv="Content-Security-Policy" content="([^"]*)"/.exec(html)?.[1] ?? '';
+    expect(/default-src 'self'/.test(policy) && /connect-src 'self';/.test(policy) && !/unsafe-eval'/.test(policy.replace("'wasm-unsafe-eval'", '')) && !/https?:/.test(policy), `${path}: ${policy}`);
+    for (const [, script] of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) expect(policy.includes(createHash('sha256').update(script).digest('base64')), `${path}: an inline script without its hash`);
+    if (path === '404.html') continue;
+    await page.goto(BASE + path);
+    await page.locator('#main h1').first().waitFor();
+  }
+  expect(errors.length === 0, errors.join('\n'));
+  await ctx.close();
+});
+
 console.log('Accessibility and layout');
 const lessonPath = (found) => `learn/${found.moduleId}/${found.step.slug}/`;
 const PREDICT_STEP = findChallenge(({ ex, index }) => index === 0 && ex.kind === 'predict');
-const PAGES = ['', 'learn/', `learn/${FIRST_MODULE.id}/`, firstPath, lessonPath(INPUT_CHALLENGE), lessonPath(PREDICT_STEP), lessonPath(CALL_CHALLENGE), lessonPath(FILES_CHALLENGE), 'playground/', 'deathmatch/', 'daily/', 'placement/', 'settings/', 'about/', 'transfer/', 'projects/', 'pro/', 'topics/', 'interview/', 'record/', 'learn/nowhere/'];
+const PAGES = ['', 'learn/', `learn/${FIRST_MODULE.id}/`, firstPath, lessonPath(INPUT_CHALLENGE), lessonPath(PREDICT_STEP), lessonPath(CALL_CHALLENGE), lessonPath(FILES_CHALLENGE), 'playground/', 'deathmatch/', 'daily/', 'placement/', 'settings/', 'about/', 'terms/', 'transfer/', 'projects/', 'pro/', 'topics/', 'interview/', 'record/', 'learn/nowhere/'];
 for (const colorScheme of ['light', 'dark']) {
   await test(`axe, ${colorScheme} theme: every page type`, async () => {
     const { ctx, page } = await newPage({ colorScheme });
@@ -2904,7 +3318,7 @@ await test('phone: a lesson asks before downloading, the symbol bar types into t
 });
 await test('phone width 320 px: no page in the sitemap scrolls sideways', async () => {
   const { ctx, page } = await newPage({ viewport: { width: 320, height: 700 }, isMobile: true, hasTouch: true });
-  await ctx.addInitScript((k) => localStorage.setItem(k, '1'), MOBILE_KEY);
+  await ctx.addInitScript((k) => self === top && localStorage.setItem(k, '1'), MOBILE_KEY);
   const xml = await (await fetch(BASE + 'sitemap.xml')).text();
   // The sitemap lists the live site's addresses; its first entry is the home page.
   const locs = [...xml.matchAll(/<loc>([^<]*)<\/loc>/g)].map((m) => new URL(m[1]).pathname);
@@ -2924,14 +3338,14 @@ await test('phone width 320 px: no page in the sitemap scrolls sideways', async 
 console.log('The other Arena sites');
 // src/components/Arenas.tsx: a button in the header, a group in the phone menu and a row in the
 // footer. Their links leave the site: they are checked, and the one the header test opens gets a stand-in page.
-const SISTERS = ['https://cpparena.com/', 'https://javaarena.com/', 'https://rustarena.app/'];
+const SISTERS = ['https://cpparena.com/', 'https://javaarena.com/', 'https://rustarena.app/', 'https://embeddedarena.com/'];
 /** The links of a part of the page: where each goes, and how it opens. */
 const outsideLinks = (part) => part.locator('a').evaluateAll((as) => as.map((a) => ({ href: a.getAttribute('href'), target: a.target, rel: a.rel, text: a.textContent })));
 function opensInNewTab(links, label) {
   expect(JSON.stringify(links.map((l) => l.href)) === JSON.stringify(SISTERS), `${label}: links to ${links.map((l) => l.href).join(', ')}`);
   for (const l of links) expect(l.target === '_blank' && l.rel.split(' ').includes('noopener') && l.text.endsWith(' (opens in a new tab)'), `${label}: ${JSON.stringify(l)} doesn't open in a new tab, or doesn't say so`);
 }
-await test('the other Arena sites: the header button lists all four, this one marked and the others linked in a new tab; axe passes with it open; a click on its text keeps it open; Escape, a click outside and a chosen site close it and give the focus back; with Larger text at 1360 px the header has no room for it, so it hides', async () => {
+await test('the other Arena sites: the header button lists all five, this one marked and the others linked in a new tab; axe passes with it open; a click on its text keeps it open; Escape, a click outside and a chosen site close it and give the focus back; with Larger text at 1360 px the header has no room for it, so it hides', async () => {
   const { ctx, page, errors } = await newPage({ viewport: { width: 1360, height: 900 } });
   await ctx.route(/^https:\/\/(cpparena\.com|javaarena\.com|rustarena\.app)\//, (r) => r.fulfill({ contentType: 'text/html', body: '<title>Arena</title>' }));
   await page.goto(BASE + 'learn/');
@@ -2944,7 +3358,7 @@ await test('the other Arena sites: the header button lists all four, this one ma
   await list.waitFor();
   expect((await button.getAttribute('aria-expanded')) === 'true', 'the button says it is open');
   const names = await list.locator('.arena-name').allInnerTexts();
-  expect(names.join(', ') === 'C/C++ Arena, Java Arena, RustArena, Python Arena', `listed: ${names.join(', ')}`);
+  expect(names.join(', ') === 'C/C++ Arena, Java Arena, RustArena, Python Arena, Embedded Arena', `listed: ${names.join(', ')}`);
   const here = list.locator('li').nth(3);
   expect((await here.innerText()).includes("You're here") && (await here.locator('a').count()) === 0, "Python Arena says You're here and isn't a link");
   opensInNewTab(await outsideLinks(list), 'the header list');
@@ -3005,13 +3419,13 @@ await test('the other Arena sites on a short tablet screen at the largest text s
   expect(errors.length === 0, errors.join('\n'));
   await ctx.close();
 });
-await test('the other Arena sites: the footer row has all four, the other three linked in a new tab; the pre-rendered footer has the same row', async () => {
+await test('the other Arena sites: the footer row has all five, the other four linked in a new tab; the pre-rendered footer has the same row', async () => {
   const { ctx, page } = await newPage({ viewport: { width: 1360, height: 900 } });
   await page.goto(BASE + 'about/');
   await page.locator('#main h1').waitFor();
   const row = page.locator('footer .arena-family');
   expect((await row.locator('h2').innerText()) === 'Arena sites', 'the row is headed Arena sites');
-  expect((await row.locator('li').count()) === 4, 'four Arenas in the row');
+  expect((await row.locator('li').count()) === 5, 'five Arenas in the row');
   expect((await row.locator('li').nth(3).innerText()).includes("You're here"), "Python Arena says You're here");
   opensInNewTab(await outsideLinks(row), 'the footer row');
   // The page as scripts/prerender.mjs wrote it (JavaScript off): the same row, less what the app adds to
@@ -3037,7 +3451,7 @@ await test('the other Arena sites: the footer row has all four, the other three 
   await still.ctx.close();
   await ctx.close();
 });
-await test('the other Arena sites on a phone: no header button; the menu lists the other three under "Other Arena sites", with a line before the Theme row; the focus moves through them with the menu open; nothing scrolls sideways', async () => {
+await test('the other Arena sites on a phone: no header button; the menu lists the other four under "Other Arena sites", with a line before the Theme row; the focus moves through them with the menu open; nothing scrolls sideways', async () => {
   const { ctx, page, errors } = await newPage({ ...PHONE });
   await page.goto(BASE + 'learn/');
   await page.locator('.module-live').first().waitFor();
@@ -3314,10 +3728,427 @@ await test('a big test: a slow solution passes the other tests and gets the note
   await ctx.close();
 });
 
+console.log('Before the first run');
+// These browsers start without the saved answer to "Before you run code" (src/lib/agree.ts), which every
+// other test's browser has (newContext, above).
+/** A new browser that hasn't agreed, whose pages count the programs they hand to Python's worker. */
+async function notAgreed(opts = {}, st = null) {
+  const r = await newPage({ agreed: false, ...opts });
+  if (st) await startWith(r.ctx, st);
+  await countPrograms(r.ctx);
+  return r;
+}
+const countPrograms = (ctx) =>
+  ctx.addInitScript(() => {
+    if (self !== top) return;
+    window.__programs = 0;
+    for (const proto of [MessagePort.prototype, Worker.prototype]) {
+      const post = proto.postMessage;
+      proto.postMessage = function (m, ...rest) {
+        if ((m?.data ?? m)?.type === 'run') window.__programs++;
+        return post.call(this, m, ...rest);
+      };
+    }
+  });
+const programsSent = (page) => page.evaluate(() => window.__programs);
+const agreedSaved = (page) => page.evaluate((k) => JSON.parse(localStorage.getItem(k)), AGREED_KEY);
+const question = (page) => page.locator('dialog.agree');
+/** The question is on the page, once, with the focus on its title when it has just opened, and nothing has started: no program sent, nothing that says it runs. */
+async function asked(page, label, { justOpened = true } = {}) {
+  await question(page).waitFor();
+  await page.waitForTimeout(150);
+  const st = await page.evaluate(() => ({ dialogs: document.querySelectorAll('dialog').length, modal: !!document.querySelector('dialog.agree:modal'), focus: document.activeElement?.id, busy: document.querySelectorAll('#main [aria-busy="true"]').length, main: document.getElementById('main').innerText }));
+  expect(st.dialogs === 1 && st.modal && (!justOpened || st.focus === 'agree-h'), `${label}: ${JSON.stringify({ ...st, main: '' })}`);
+  expect(st.busy === 0 && !/Running…|Checking…|Starting Python…|Loading Python/.test(st.main), `${label}: the page says something runs: ${st.main}`);
+  expect((await programsSent(page)) === 0, `${label}: a program was sent to Python before "I agree"`);
+}
+/** Closes the question without agreeing; nothing ran, and nothing is saved. */
+async function decline(page, label, how = 'Not now') {
+  if (how === 'Escape') await page.keyboard.press('Escape');
+  else await question(page).getByRole('button', { name: how, exact: true }).click();
+  await question(page).waitFor({ state: 'detached' });
+  await page.waitForTimeout(400);
+  expect((await programsSent(page)) === 0, `${label}, ${how}: a program ran`);
+  expect((await agreedSaved(page)) === null, `${label}, ${how}: an answer was saved`);
+}
+const agree = (page) => question(page).getByRole('button', { name: 'I agree', exact: true }).click();
+/** Checks (or runs) finished so far. */
+const checksDone = (page) => page.locator('.workbench').getAttribute('data-checks').then(Number);
+const checked = (page, n) => page.waitForFunction((k) => Number(document.querySelector('.workbench')?.getAttribute('data-checks')) >= k, n, { timeout: 120_000 });
+/** The question as it should be: its words, its link, its look in both themes and on a narrow phone, and its buttons' size. */
+async function questionLooks(page, label) {
+  const box = question(page);
+  const text = (await box.innerText()).replace(/\s+/g, ' ');
+  for (const line of [
+    'Before you run code',
+    'You are responsible for the code you run and for what it does.',
+    "Don't use Python Arena to attack, harm or deceive anyone, or to break the law.",
+    "Python Arena comes without warranty, and its author's liability is limited as far as the law allows.",
+    'By choosing "I agree", you accept the Terms',
+  ]) expect(text.includes(line), `${label}: "${line}" isn't in: ${text}`);
+  expect((await page.getByRole('dialog', { name: 'Before you run code' }).count()) === 1, `${label}: the dialog has its name`);
+  const link = box.getByRole('link');
+  expect((await link.getAttribute('href')) === `${BASE_PATH}terms/` && (await link.getAttribute('target')) === '_blank', `${label}: the Terms open in a new tab`);
+  const view = page.viewportSize();
+  for (const width of [view.width, 320]) {
+    await page.setViewportSize({ width, height: view.height });
+    await bothThemes(page, `${label}: the question at ${width} px`);
+    await noOverflow(page, `${label}: the question at ${width} px`);
+    const fits = await box.evaluate((d) => {
+      const r = d.getBoundingClientRect();
+      const small = [...d.querySelectorAll('a, button')].map((e) => e.getBoundingClientRect()).filter((b) => b.width < 24 || b.height < 24);
+      return { ok: r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight && d.scrollWidth <= d.clientWidth && !small.length, box: [r.left, r.top, r.right, r.bottom], small: small.length };
+    });
+    expect(fits.ok, `${label} at ${width} px: ${JSON.stringify(fits)}`);
+    await shot(page, `agree-${width}`);
+  }
+  await page.setViewportSize(view);
+}
+
+await test('before the first run: a lesson\'s Check and Ctrl+Enter ask first; "Not now" and Escape leave no mark on tries or progress; "I agree" checks at once, without a second click; a reload doesn\'t ask again; reading, answering "What does it print?" and opening pages never ask', async () => {
+  const { ctx, page, errors } = await notAgreed();
+  for (const path of ['', firstPath, 'playground/', 'deathmatch/', 'terms/']) {
+    await page.goto(BASE + path);
+    await page.locator('#main h1').first().waitFor();
+    await page.waitForTimeout(200);
+    expect((await page.locator('dialog').count()) === 0, `/${path} asks when it opens`);
+  }
+  await page.goto(BASE + lessonPath(PREDICT_STEP));
+  await page.locator('.workbench input').first().fill('something');
+  await page.click('#check');
+  await page.waitForTimeout(300);
+  expect((await page.locator('dialog').count()) === 0, 'an answer the page checks by itself asks');
+
+  await openChallenge(page, INPUT_CHALLENGE);
+  const { step, index, ex } = INPUT_CHALLENGE;
+  await setCode(page, ex.solution);
+  const progressNow = () => page.evaluate(([k, id, i]) => JSON.parse(localStorage.getItem(k)).steps[id].challenges[i], [KEY, step.id, index]);
+  await page.waitForTimeout(300);
+  const before = JSON.stringify(await progressNow());
+  await page.click('#check');
+  await asked(page, 'Check');
+  await questionLooks(page, 'Check');
+  await decline(page, 'Check');
+  expect(await page.evaluate(() => document.activeElement?.id === 'check'), 'the focus is back on Check');
+  // Ctrl+Enter in the editor, and Escape.
+  await page.click('.cm-content');
+  await page.keyboard.press('ControlOrMeta+Enter');
+  await asked(page, 'Ctrl+Enter');
+  await decline(page, 'Ctrl+Enter', 'Escape');
+  expect(await page.evaluate(() => !!document.activeElement?.closest('.cm-editor')), 'the focus is back in the editor');
+  // The input box's Run.
+  await page.getByRole('button', { name: 'Run with my input' }).click();
+  await page.locator('.freerun').getByRole('button', { name: 'Run', exact: true }).click();
+  await asked(page, 'Run with my input');
+  await decline(page, 'Run with my input');
+  expect(JSON.stringify(await progressNow()) === before && !JSON.parse(before).attempts, `something was counted: ${before} became ${JSON.stringify(await progressNow())}`);
+  expect((await checksDone(page)) === 0 && (await page.locator('.results, .banner-fail').count()) === 0, 'a result or an error is shown');
+  // "I agree": the check that was asked for.
+  await page.click('#check');
+  await asked(page, 'Check again');
+  const t = Date.now();
+  await agree(page);
+  await checked(page, 1);
+  expect((await page.locator('.workbench').innerText()).includes('All tests passed'), await page.locator('.workbench').innerText());
+  // The page saves a moment after a change.
+  await page.waitForTimeout(400);
+  expect((await programsSent(page)) === 1 && (await progressNow()).attempts === 1, `${await programsSent(page)} runs, ${(await progressNow()).attempts} tries`);
+  const answer = await agreedSaved(page);
+  expect(Object.keys(answer).sort().join() === 'date,version' && answer.version === TERMS_VERSION && Math.abs(Date.parse(answer.date) - t) < 60_000, JSON.stringify(answer));
+  expect(!JSON.stringify(await page.evaluate((k) => localStorage.getItem(k), KEY)).includes(answer.date), 'the answer is in the progress');
+  // Kept after a reload.
+  await openChallenge(page, INPUT_CHALLENGE);
+  expect((await check(page)).includes('All tests passed') && (await page.locator('dialog').count()) === 0, 'asked again after a reload');
+  expect(errors.length === 0, errors.join('\n'));
+  await ctx.close();
+});
+
+await test('before the first run: a shared program in the Playground asks; two quick clicks give one question and one run; the second click of a double-click never answers it; with the keyboard only', async () => {
+  const { ctx, page, errors } = await notAgreed();
+  await page.goto(shareLink('print("from a link", input())\n', 'Ada\n'));
+  await page.locator('.shared-notice').waitFor();
+  await lessonReady(page);
+  await page.click('#check');
+  await asked(page, 'a shared program');
+  await decline(page, 'a shared program');
+  expect((await page.locator('.shared-notice').count()) === 1 && (await page.locator('.results').count()) === 0 && (await checksDone(page)) === 0, 'the page is as it was');
+  // Back while the question is open: the program it was about is gone.
+  await page.click('#check');
+  await asked(page, 'before Back');
+  await page.evaluate((h) => (location.hash = h), new URL(shareLink('print("another")\n')).hash);
+  await question(page).waitFor({ state: 'detached' });
+  await page.waitForFunction(() => document.querySelector('.cm-editor').arenaText().includes('another'));
+  expect((await programsSent(page)) === 0 && (await agreedSaved(page)) === null, 'another link in the address bar cancels the run');
+  await page.goBack();
+  await page.waitForFunction(() => document.querySelector('.cm-editor').arenaText().includes('from a link'));
+  // Two clicks before the page can draw anything.
+  await page.evaluate(() => {
+    document.getElementById('check').click();
+    document.getElementById('check').click();
+  });
+  await asked(page, 'two clicks');
+  // A second click that lands on "I agree" as the question appears doesn't answer it.
+  const spot = await question(page).getByRole('button', { name: 'I agree' }).boundingBox();
+  await page.mouse.move(spot.x + spot.width / 2, spot.y + spot.height / 2);
+  await page.mouse.down({ clickCount: 2 });
+  await page.mouse.up({ clickCount: 2 });
+  await asked(page, 'the second click of a double-click', { justOpened: false });
+  await agree(page);
+  await checked(page, 1);
+  await page.waitForTimeout(500);
+  expect((await programsSent(page)) === 1 && (await checksDone(page)) === 1, `${await programsSent(page)} runs`);
+  expect((await page.locator('.results').innerText()).includes('from a link Ada'), await page.locator('.results').innerText());
+  expect(errors.length === 0, errors.join('\n'));
+  await ctx.close();
+
+  // The keyboard only: from Run into the question, through it, and out again.
+  const kb = await notAgreed();
+  await kb.page.goto(BASE + 'playground/');
+  await lessonReady(kb.page);
+  await kb.page.locator('#check').focus();
+  await kb.page.keyboard.press('Enter');
+  await asked(kb.page, 'Enter on Run');
+  const onto = () => kb.page.evaluate(() => (document.activeElement?.closest('dialog') ? document.activeElement.textContent : `outside: ${document.activeElement?.tagName}`));
+  const stops = [];
+  for (let i = 0; i < 3; i++) {
+    await kb.page.keyboard.press('Tab');
+    stops.push(await onto());
+    expect(await kb.page.evaluate(() => getComputedStyle(document.activeElement).outlineStyle !== 'none'), `no visible focus on ${stops.at(-1)}`);
+  }
+  expect(stops.join() === 'Terms (opens in a new tab),I agree,Not now', `Tab goes to ${stops}`);
+  await kb.page.keyboard.press('Enter');
+  await question(kb.page).waitFor({ state: 'detached' });
+  expect((await programsSent(kb.page)) === 0 && (await kb.page.evaluate(() => document.activeElement?.id)) === 'check', '"Not now" with Enter');
+  await kb.page.keyboard.press('Enter');
+  await asked(kb.page, 'Enter on Run again');
+  await kb.page.keyboard.press('Tab');
+  await kb.page.keyboard.press('Tab');
+  await kb.page.keyboard.press('Space');
+  await checked(kb.page, 1);
+  expect((await kb.page.locator('.results').innerText()).includes('Hello, Ada!'), 'ran after "I agree" with the space bar');
+  expect(kb.errors.length === 0, kb.errors.join('\n'));
+  await kb.ctx.close();
+});
+
+await test('before the first run: pygame windows ask too (the Playground\'s, a challenge\'s, a lesson example\'s Play); typing "import pygame" next to an open input box starts nothing by itself', async () => {
+  const { ctx, page, errors } = await notAgreed();
+  await page.goto(BASE + 'playground/');
+  await lessonReady(page);
+  await setCode(page, PG_MOVER);
+  await page.click('#check');
+  await asked(page, 'a pygame program');
+  await decline(page, 'a pygame program', 'Escape');
+  expect((await page.locator('.pg-panel').count()) === 0, 'a window opened');
+  // A challenge whose input box is open when its program becomes a pygame one: the window waits for its button.
+  await openChallenge(page, INPUT_CHALLENGE);
+  await page.getByRole('button', { name: 'Run with my input' }).click();
+  await setCode(page, PG_MOVER.replace('robot = pygame.image.load("robot.png")', 'robot = pygame.Surface((20, 20))'));
+  const panel = page.locator('.freerun .pg-panel');
+  await panel.waitFor({ timeout: ENGINE_TIMEOUT });
+  await page.waitForTimeout(500);
+  expect((await page.locator('dialog').count()) === 0 && (await programsSent(page)) === 0, 'typing asked or ran something');
+  await panel.getByRole('button', { name: 'Run the window' }).click();
+  await asked(page, "the window's own button");
+  await decline(page, "the window's own button");
+  await page.getByRole('button', { name: 'Run it again' }).click();
+  await asked(page, 'Run it again');
+  await decline(page, 'Run it again');
+  expect((await panel.getByRole('button', { name: 'Run the window' }).count()) === 1, 'the window still waits for its button');
+  if (SHOT_STEP) {
+    await page.goto(BASE + `learn/${SHOT_STEP.moduleId}/${SHOT_STEP.step.slug}/`);
+    const figure = page.locator('article.step-text .pg-shot').first();
+    await figure.getByRole('button', { name: 'Play this example' }).click();
+    await asked(page, 'Play this example');
+    await decline(page, 'Play this example');
+    expect((await figure.getByRole('button', { name: 'Play this example' }).count()) === 1 && (await page.locator('.pg-panel').count()) === 0, 'the example is still a picture');
+  }
+  if (WINDOW_CHALLENGE) {
+    await openChallenge(page, WINDOW_CHALLENGE);
+    await page.getByRole('button', { name: 'Run the window' }).click();
+    await asked(page, 'Run the window');
+    await decline(page, 'Run the window');
+    expect((await page.locator('.pg-panel').count()) === 0, 'a window opened');
+    await page.getByRole('button', { name: 'Run the window' }).click();
+    await asked(page, 'Run the window again');
+    await agree(page);
+    // One click is enough, and the runs that keep the window going don't ask.
+    await panelReaches(page.locator('.pg-panel'), { frames: 60 }, ENGINE_TIMEOUT);
+    expect((await page.locator('dialog').count()) === 0, 'the window asked again');
+  }
+  expect(errors.length === 0, errors.join('\n'));
+  await ctx.close();
+});
+
+await test('before the first run: Deathmatch\'s quick reps never ask; its boss rep asks before it is a shot, keeps the run and its clock, and "I agree" fires; the daily challenge and the placement quiz never ask', async () => {
+  const { ctx, page, errors } = await notAgreed({}, practiceState({ settings: { unlockAll: true, boss: true, topicsOff: [...new Set(DRILLS.drills.map((d) => d.topic))].filter((t) => t !== FIRST_MODULE.id) } }));
+  await page.goto(BASE + 'daily/');
+  await page.locator('.rep').waitFor();
+  await answerRep(page, true);
+  await page.locator('.death').waitFor();
+  await page.goto(BASE + 'placement/');
+  await page.click('text=Start the quiz');
+  await page.locator('.rep').waitFor();
+  await answerRep(page, true);
+  await page.goto(BASE + 'deathmatch/');
+  await page.locator('.lobby .modes').waitFor();
+  await page.locator('.mode:has(.mode-name:text-is("Casual"))').click();
+  for (let i = 1; i <= 7; i++) {
+    await page.locator('.rep').waitFor();
+    await answerRep(page, true);
+    await page.waitForFunction((n) => document.querySelector('.hud-n')?.textContent === String(n), i);
+  }
+  expect((await page.locator('dialog').count()) === 0, 'a quick rep asked');
+  await page.locator('.rep-boss').waitFor();
+  const at = Date.now();
+  await lessonReady(page);
+  await page.waitForTimeout(400);
+  const stats = () => page.evaluate((k) => JSON.stringify([JSON.parse(localStorage.getItem(k)).dm, JSON.parse(localStorage.getItem(k)).drills]), KEY);
+  const before = await stats();
+  let waited = 0;
+  for (const how of ['Not now', 'Escape']) {
+    const t = Date.now();
+    await page.click('#check');
+    await asked(page, `a boss rep, ${how}`);
+    await page.waitForTimeout(2000);
+    waited += Date.now() - t;
+    await decline(page, 'a boss rep', how);
+    expect((await page.locator('.rep-boss').count()) === 1 && (await page.locator('.boss-banner').innerText()).includes('3 shots left') && (await page.locator('.hud-n').innerText()) === '7' && (await page.locator('.hud .life-lost').count()) === 0, `after ${how}: ${await page.locator('.dm').innerText()}`);
+  }
+  expect((await stats()) === before, 'the stats changed');
+  // Enter on the page behind doesn't reach it: the keys are the question's.
+  const boss = drillById.get(await page.locator('.rep').getAttribute('data-drill'));
+  await setCode(page, boss.exercise.solution);
+  await page.keyboard.press('ControlOrMeta+Enter');
+  await asked(page, 'a boss rep, Ctrl+Enter');
+  await question(page).locator('li').first().click();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('r');
+  await asked(page, 'a boss rep, keys', { justOpened: false });
+  await agree(page);
+  await page.waitForFunction(() => document.querySelector('.hud-n')?.textContent === '8', null, { timeout: ENGINE_TIMEOUT });
+  // The rep's time leaves out the time the question was open.
+  const seconds = parseFloat(await page.locator('.kf .kf-time').first().innerText());
+  expect(seconds <= (Date.now() - at - waited + 300) / 1000, `the rep's time is ${seconds} s, ${((Date.now() - at) / 1000).toFixed(1)} s with ${(waited / 1000).toFixed(1)} s of questions`);
+  expect(errors.length === 0, errors.join('\n'));
+  await ctx.close();
+});
+
+await test('before the first run: a project\'s milestone asks, "Not now" leaves it as it was, and "I agree" checks it; the answer is in no transfer link or progress file', async () => {
+  const p = PROJECTS[0];
+  if (!p) return;
+  const { ctx, page, errors } = await notAgreed();
+  await page.goto(BASE + `projects/${p.id}/`);
+  await page.locator('#main h1', { hasText: p.title }).waitFor();
+  await lessonReady(page);
+  await page.click('#check');
+  await asked(page, 'a milestone');
+  await decline(page, 'a milestone');
+  expect(!(await saved(page))?.projects?.[p.id]?.milestones?.[p.milestones[0].id]?.attempts, 'a try was counted');
+  await page.click('#check');
+  await asked(page, 'a milestone again');
+  await agree(page);
+  await checked(page, 1);
+  await page.waitForTimeout(300);
+  expect((await saved(page)).projects[p.id].milestones[p.milestones[0].id].attempts === 1, 'one try');
+  const { date } = await agreedSaved(page);
+  const link = await makeLink(page, true);
+  const carried = JSON.stringify(await decodeTransfer(new URL(link).hash));
+  expect(carried.includes(p.id) && !carried.includes(date) && !/agree/i.test(carried.replaceAll(/"code":"(?:[^"\\]|\\.)*"/g, '')), `the transfer link carries the answer: ${carried.slice(0, 500)}`);
+  // Another browser that takes the link in is asked itself.
+  const other = await notAgreed();
+  await other.page.goto(link);
+  await other.page.locator('.import-review').waitFor();
+  await other.page.click('button:has-text("Merge into my progress")');
+  await other.page.locator('.transfer-done').waitFor();
+  expect((await agreedSaved(other.page)) === null, 'the answer came with the link');
+  await other.ctx.close();
+  // "Delete all progress" isn't about the terms: the answer stays.
+  page.once('dialog', (d) => d.accept());
+  await page.goto(BASE + 'settings/');
+  await page.click('text=Delete all progress');
+  await page.locator('text=All progress and saved code on this device were deleted.').waitFor();
+  expect((await agreedSaved(page))?.date === date, 'the answer went with the progress');
+  expect(errors.length === 0, errors.join('\n'));
+  await ctx.close();
+});
+
+await test('before the first run: offline; with storage blocked the answer lasts until the page closes; a damaged or older answer asks again; an answer in another tab counts here', async () => {
+  // Offline, after one visit.
+  const ctx = await newContext({ agreed: false, viewport: { width: 1280, height: 900 } });
+  await countPrograms(ctx);
+  const page = await ctx.newPage();
+  await page.goto(BASE + 'playground/');
+  await lessonReady(page);
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await page.reload();
+  await lessonReady(page);
+  await ctx.setOffline(true);
+  await page.reload();
+  await lessonReady(page);
+  await page.click('#check');
+  await asked(page, 'offline');
+  await agree(page);
+  await checked(page, 1);
+  expect((await page.locator('.results').innerText()).includes('Hello, Ada!'), 'ran offline');
+  // Answers that don't count: another shape, and an older version.
+  await ctx.setOffline(false);
+  for (const bad of ['{"version":', '"yes"', '{"version":1}', JSON.stringify({ version: 0, date: '2026-01-01T00:00:00.000Z' })]) {
+    await page.evaluate(([k, v]) => localStorage.setItem(k, v), [AGREED_KEY, bad]);
+    await page.reload();
+    await lessonReady(page);
+    await page.click('#check');
+    await question(page).waitFor();
+    await page.keyboard.press('Escape');
+    await question(page).waitFor({ state: 'detached' });
+    expect((await programsSent(page)) === 0, `ran with ${bad}`);
+  }
+  // Two tabs, both asking: agreeing in one counts in the other from its next run on.
+  const tab = await ctx.newPage();
+  await tab.goto(BASE + 'playground/');
+  await lessonReady(tab);
+  await tab.click('#check');
+  await asked(tab, 'the second tab');
+  await page.bringToFront();
+  await page.click('#check');
+  await agree(page);
+  await checked(page, 1);
+  expect((await programsSent(tab)) === 0 && (await question(tab).count()) === 1, 'the second tab ran by itself');
+  await tab.bringToFront();
+  await question(tab).getByRole('button', { name: 'Not now' }).click();
+  await tab.click('#check');
+  await checked(tab, 1);
+  expect((await programsSent(tab)) === 1 && (await tab.locator('dialog').count()) === 0, 'the second tab ran once, without asking');
+  await ctx.close();
+
+  // Storage blocked: remembered while the page is open, asked again after a reload.
+  const b = await notAgreed();
+  await b.ctx.addInitScript(() => self === top && Object.defineProperty(window, 'localStorage', { get: () => { throw new DOMException('blocked', 'SecurityError'); } }));
+  await b.page.goto(BASE + 'playground/');
+  await lessonReady(b.page);
+  await b.page.click('#check');
+  await asked(b.page, 'storage blocked');
+  await agree(b.page);
+  await checked(b.page, 1);
+  await b.page.click('#check');
+  await checked(b.page, 2);
+  await b.page.click('footer a:has-text("All modules")');
+  await b.page.locator('#main h1', { hasText: 'The course' }).waitFor();
+  await b.page.click('footer a:has-text("Playground")');
+  await b.page.locator('#check').click();
+  await checked(b.page, 1);
+  expect((await b.page.locator('dialog').count()) === 0, 'asked again on the same visit');
+  await b.page.reload();
+  await lessonReady(b.page);
+  await b.page.click('#check');
+  await asked(b.page, 'storage blocked, after a reload');
+  expect(b.errors.length === 0, b.errors.join('\n'));
+  await b.ctx.close();
+});
+
 for (const width of [360, 390]) {
   await test(`phone width ${width} px: no sideways scrolling, axe passes`, async () => {
     const { ctx, page } = await newPage({ viewport: { width, height: 800 }, isMobile: true, hasTouch: true, colorScheme: width === 360 ? 'dark' : 'light' });
-    await ctx.addInitScript((k) => localStorage.setItem(k, '1'), MOBILE_KEY);
+    await ctx.addInitScript((k) => self === top && localStorage.setItem(k, '1'), MOBILE_KEY);
     for (const p of ['', 'learn/', `learn/${FIRST_MODULE.id}/`, lessonPath(CALL_CHALLENGE), lessonPath(FILES_CHALLENGE), 'playground/', 'about/']) {
       await page.goto(BASE + p);
       await page.locator('#main h1').first().waitFor();
@@ -3514,7 +4345,7 @@ async function phonePass(page, label, { focus = true } = {}) {
 /** Opens a page in a phone browser with this saved progress and waits for what only the app draws. */
 async function passPage(st, path, ready, extra = {}) {
   const r = await phoneWith(st, extra);
-  await r.ctx.addInitScript((k) => localStorage.setItem(k, '1'), MOBILE_KEY);
+  await r.ctx.addInitScript((k) => self === top && localStorage.setItem(k, '1'), MOBILE_KEY);
   await r.page.goto(BASE + path);
   await ready(r.page);
   return r;
@@ -3545,6 +4376,7 @@ const PASS_PAGES = [
   ['record', 'record/', appDrew('.record-sheet')],
   ['Settings', 'settings/', appDrew('#main h1')],
   ['About', 'about/', appDrew('#main h1')],
+  ['Terms and privacy', 'terms/', appDrew('#main h1')],
   ['topics', 'topics/', appDrew('#topics-q')],
   // The app's button has an icon, which the pre-rendered page's doesn't.
   ['interview prep', 'interview/', appDrew('.interview-page a.btn svg')],

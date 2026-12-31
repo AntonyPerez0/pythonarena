@@ -35,7 +35,7 @@ export function EngineBadge() {
   );
 }
 
-/** Resolves once the page has loaded and the browser is idle, so the engine download doesn't slow the page down. */
+/** Resolves once the page has loaded and the browser is idle, so working out whether to ask first (which may read the engine's file list) doesn't slow the page down. */
 function afterLoad(): Promise<void> {
   return new Promise((resolve) => {
     const idle = () => ("requestIdleCallback" in window ? requestIdleCallback(() => resolve(), { timeout: 2000 }) : setTimeout(resolve, 200));
@@ -45,8 +45,38 @@ function afterLoad(): Promise<void> {
 }
 
 /**
- * Starts the engine download, after the page has loaded, when that can't cost mobile data (or the
- * learner allowed it). Returns true while the page should ask first instead.
+ * Marks the part of a page that runs Python (the editor, its answer boxes and its buttons): the
+ * engine download starts the first time the learner focuses or presses something in it, not when the
+ * page opens, so a visitor who only reads a lesson doesn't download Python (about 6 MB).
+ */
+export const ENGINE_INTENT = { "data-engine-intent": "" } as const;
+const INTENT = "[data-engine-intent]";
+
+/** Calls `start` once something in a part marked with ENGINE_INTENT is focused or pressed (at once if it already has the focus). */
+function onFirstUse(start: () => void): () => void {
+  const used = (e: Event) => {
+    if (e.target instanceof Element && e.target.closest(INTENT)) {
+      off();
+      start();
+    }
+  };
+  const off = () => {
+    document.removeEventListener("focusin", used, true);
+    document.removeEventListener("pointerdown", used, true);
+  };
+  if (document.activeElement?.closest(INTENT)) {
+    start();
+    return () => {};
+  }
+  document.addEventListener("focusin", used, true);
+  document.addEventListener("pointerdown", used, true);
+  return off;
+}
+
+/**
+ * Starts the engine download when the learner first uses the editor (or presses Check or Run, which
+ * start it anyway), when that can't cost mobile data (or the learner allowed it). Returns true while
+ * the page should ask first instead.
  */
 export function useEngineAutoload(): boolean {
   const allow = useStore((s) => s.settings.mobileData);
@@ -58,15 +88,21 @@ export function useEngineAutoload(): boolean {
       return;
     }
     let live = true;
+    // Listening from the start, so an early press or focus isn't missed.
+    const off = onFirstUse(() =>
+      mayAutoDownload(allow).then((ok) => {
+        if (live && ok) ensureEngine();
+      }),
+    );
+    // Whether to show the question instead, worked out once the page has loaded.
     afterLoad()
       .then(() => mayAutoDownload(allow))
       .then((ok) => {
-        if (!live) return;
-        if (ok) ensureEngine();
-        else setAsk(engineSupported());
+        if (live && !ok) setAsk(engineSupported());
       });
     return () => {
       live = false;
+      off();
     };
   }, [allow, status.state]);
   return ask;
@@ -81,11 +117,7 @@ function startAndFocusCheck() {
 /** Asks before the one-time download when the learner may be on mobile data. */
 export function DownloadCard({ what, now = "read the lesson now", button = "Check" }: { what: string; now?: string; button?: string }) {
   const allow = useStore((s) => s.settings.mobileData);
-  const [mb, setMb] = useState<number | null>(null);
-  useEffect(() => {
-    downloadMegabytes().then(setMb);
-  }, []);
-  const size = mb ? `${mb} MB` : "about 6 MB";
+  const size = `${downloadMegabytes()} MB`;
   const data = mobileData();
   return (
     <section className="card data-card" aria-labelledby="dl-h">

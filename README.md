@@ -153,6 +153,7 @@ flowchart LR
 
 - **Python.** [Pyodide](https://pyodide.org) 314.0.7, which is CPython 3.14.2 compiled to WebAssembly. The pygame-ce wheel is downloaded only the first time a program imports pygame.
 - **In the page.** One worker holds Python and runs a challenge's tests one after another. A test that runs past the time limit is stopped by replacing the worker, so an endless loop can't freeze the page. The engine downloads once and is kept in Cache Storage, so it also works offline. See [`src/engine/`](src/engine/).
+- **Other people's programs.** A Playground link can hold anyone's program, so the worker lives in a sandboxed frame that has no network and none of the site's saved data, and nothing else runs in a worker after a shared program. See [Running programs from anyone](docs/architecture.md#running-programs-from-anyone).
 - **The harness.** [`src/engine/arena.py`](src/engine/arena.py) runs a program in both the browser and the build, so what decides the output is the same file.
 - **pygame without a screen.** Each frame a program shows becomes a picture and a text, "the window as text", and the clock is counted instead of waited for, so an animation runs the same every time.
 - **Fidelity.** Expected outputs come from CPython 3.14.2 at build time, and CI replays every one of those programs in Pyodide and fails on any difference.
@@ -255,7 +256,7 @@ docs/                 Architecture, development notes and the build history
 
 ## The Arena sites
 
-Python Arena is one of four sites that teach a language the same way, free.
+Python Arena is one of five sites that teach programming the same way, free.
 
 | Site | Teaches | Source |
 |---|---|---|
@@ -263,12 +264,15 @@ Python Arena is one of four sites that teach a language the same way, free.
 | [Java Arena](https://javaarena.com) | Java | [Java-Arena](https://github.com/AntonyPerez0/Java-Arena) |
 | [RustArena](https://rustarena.app) | Rust | [RustArena](https://github.com/AntonyPerez0/RustArena) |
 | **[Python Arena](https://pythonarena.org)** | Python | this repository |
+| [Embedded Arena](https://embeddedarena.com) | Embedded C and C++ | [embedded-arena](https://github.com/AntonyPerez0/embedded-arena) |
 
 ## Feedback
 
-Found a mistake in a lesson, or a program that behaves differently than on your own Python? Every challenge on the site has a "Report a problem" link that opens an issue with your code filled in, or you can [open an issue](https://github.com/AntonyPerez0/pythonarena/issues/new) here.
+Found a mistake in a lesson, or a program that behaves differently than on your own Python? Every challenge on the site has a "Report a problem" link that opens an issue with your code filled in, or you can [open an issue](https://github.com/AntonyPerez0/pythonarena/issues/new) here. For abuse, copyright and private matters, email contact@pythonarena.org.
 
 ## License and credits
+
+No ads, paid features, sponsorship or affiliate links: the lessons are licensed for non-commercial use only.
 
 - **Site code**, and the Pro Track's projects in `pro-track/`: MIT. See [LICENSE](LICENSE) for what it covers.
 - **Lesson content** in `content/`: [CC BY-NC-SA 4.0](content/LICENSE), as it follows the CC BY-NC-SA 4.0 licensed MOOC, by Erkki Kaila, Antti Laaksonen, Matti Luukkainen and others at the University of Helsinki.

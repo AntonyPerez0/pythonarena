@@ -1,6 +1,6 @@
 import { Link } from "react-router-dom";
 import { course, groups } from "../content";
-import { MOOC_LICENSE_URL, MOOC_NAME, MOOC_URL, REPO_URL } from "../lib/site";
+import { CONTACT_EMAIL, CONTACT_URL, MOOC_LICENSE_URL, MOOC_NAME, MOOC_URL, REPO_URL } from "../lib/site";
 import { useTitle } from "../lib/title";
 
 const ext = <span className="visually-hidden"> (opens in a new tab)</span>;
@@ -26,7 +26,7 @@ export default function About() {
         {groups.length > 0 && ` The extra modules after the course (${groups.map((g) => g.title).join(" and ")}) are Python Arena's own: they follow no MOOC section, and their lessons are shared under the same license.`}
       </p>
       <p>
-        Python Arena's explanations and exercises are written for this site; no exercise templates, tests or images are copied from the MOOC. Because the lessons follow the MOOC's structure, the lesson content is shared under the same license, CC BY-NC-SA 4.0. Python Arena is an independent project: it is not affiliated with, sponsored or endorsed by the University of Helsinki or MOOC.fi, and completing modules here doesn't earn MOOC credits or ECTS.
+        Python Arena's explanations and exercises are written for this site; no exercise templates, tests or images are copied from the MOOC. Some short pygame programs in modules 54 to 58 are adapted from the MOOC's examples, with changes. Because the lessons follow the MOOC's structure, the lesson content is shared under the same license, CC BY-NC-SA 4.0. Python Arena is an independent project: it is not affiliated with, sponsored or endorsed by the University of Helsinki or MOOC.fi, and completing modules here doesn't earn MOOC credits or ECTS.
       </p>
       <p>
         <Link to="/projects/">Projects</Link> are Python Arena's own: larger programs built over several milestones, each starting from your code of the one before, and each checked with the reference Python when the site is built, like the lessons.
@@ -40,7 +40,7 @@ export default function About() {
 
       <h2>How Python runs here</h2>
       <p>
-        When you press Check or Run, your program runs in <A href="https://pyodide.org">Pyodide</A>: CPython, the standard Python interpreter, compiled to WebAssembly, with Python's standard library. It runs on your device, in a background worker of this page; your code isn't sent anywhere. The first time, the browser downloads it (about 6 MB) and keeps it in its cache, so it also works offline.
+        When you press Check or Run, your program runs in <A href="https://pyodide.org">Pyodide</A>: CPython, the standard Python interpreter, compiled to WebAssembly, with Python's standard library. It runs on your device, in a background worker of this page that can't reach the internet or your saved progress; your code isn't sent anywhere. The first time, the browser downloads it (about 6 MB) and keeps it in its cache, so it also works offline.
       </p>
       <p>
         Every expected output on the site comes from running the model solution with the same version of Python (CPython {course.python}) when the site is built, through the same small harness the page uses, so the outputs you are compared with are what Python really prints. Each solution runs twice, with different hash seeds, and must print the same both times. Before an update goes live, every lesson, drill and project program is also replayed in Pyodide itself, and browser tests go through every kind of page, including an accessibility check (axe, WCAG 2.2 AA) on phone widths in both themes.
@@ -53,7 +53,9 @@ export default function About() {
       </p>
 
       <h2>Your data</h2>
-      <p>No account, no ads, no analytics. Your progress and code are saved in this browser's storage only. Python is kept in the browser's cache so it works offline.</p>
+      <p>
+        No account, no ads, no analytics. Your progress and code are saved in this browser's storage only. Python is kept in the browser's cache so it works offline. <Link to="/terms/">Terms and privacy</Link> has the rules for using the site, and everything about your data.
+      </p>
       <p>
         To continue on another device, <Link to="/settings/">Settings</Link> makes a transfer link, a QR code or a progress file that carries your progress (and your code if you choose) to the other browser, which shows what would change before anything is imported; Python Arena has no server and doesn't keep a copy.
       </p>
@@ -80,6 +82,9 @@ export default function About() {
       <h2>Source and problems</h2>
       <p>
         The source is on <A href={REPO_URL}>GitHub</A>. Found a mistake? Every challenge has a "Report a problem" link, or <A href={`${REPO_URL}/issues/new`}>open an issue</A>. Settings for the theme, text size and the Python download are on the <Link to="/settings/">settings page</Link>.
+      </p>
+      <p>
+        Contact: <a href={CONTACT_URL}>{CONTACT_EMAIL}</a>
       </p>
     </div>
   );

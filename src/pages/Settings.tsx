@@ -18,11 +18,9 @@ export default function Settings() {
   useTitle("Settings");
   const s = useStore((x) => x);
   const status = useEngineStatus();
-  const [mb, setMb] = useState<number | null>(null);
   const [cached, setCached] = useState<boolean | null>(null);
   const [message, setMessage] = useState("");
   useEffect(() => {
-    downloadMegabytes().then(setMb);
     engineCached().then(setCached);
   }, [status.state]);
 
@@ -64,7 +62,7 @@ export default function Settings() {
         ) : (
           <>
             <p>
-              Python (CPython compiled to WebAssembly) is a one-time download of {mb ? `${mb} MB` : "about 6 MB"}, kept in this browser.{" "}
+              Python (CPython compiled to WebAssembly) is a one-time download of {downloadMegabytes()} MB, kept in this browser.{" "}
               {status.state === "ready" ? "It's running now." : cached ? "It's saved in this browser." : cached === false ? "It isn't downloaded yet." : ""}
             </p>
             <label className="inline-check">

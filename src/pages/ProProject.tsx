@@ -29,7 +29,7 @@ export default function ProProject() {
   const p = proProjects.find((x) => x.id === proId);
   const page = p ? pages[p.id] : undefined;
   const progress = useStore((s) => s.pro[proId]);
-  useTitle(p ? `${p.title} · Pro Track` : "Project not found");
+  useTitle(p ? p.title : "Project not found", p ? "Pro Track" : undefined);
   if (!p || !page) return <NotFound />;
   const n = ticked(progress, page.checklist);
   const k = proProjects.indexOf(p);
